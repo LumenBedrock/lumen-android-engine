@@ -1,0 +1,227 @@
+diff --git a/libc/bionic/bionic_call_ifunc_resolver.cpp b/libc/bionic/bionic_call_ifunc_resolver.cpp
+index 437de78..8aa67c7 100644
+--- a/libc/bionic/bionic_call_ifunc_resolver.cpp
++++ b/libc/bionic/bionic_call_ifunc_resolver.cpp
+@@ -57,6 +57,9 @@ ElfW(Addr) __bionic_call_ifunc_resolver(ElfW(Addr) resolver_addr) {
+     hwcap = getauxval(AT_HWCAP);
+   }
+   return reinterpret_cast<ifunc_resolver_t>(resolver_addr)(hwcap);
++#elif defined(_WIN32)
++  typedef ElfW(Addr) (__attribute__((sysv_abi)) *ifunc_resolver_t)(void);
++  return reinterpret_cast<ifunc_resolver_t>(resolver_addr)();
+ #else
+   typedef ElfW(Addr) (*ifunc_resolver_t)(void);
+   return reinterpret_cast<ifunc_resolver_t>(resolver_addr)();
+diff --git a/libdl/libdl.cpp b/libdl/libdl.cpp
+index 0af8665..63f45ea 100644
+--- a/libdl/libdl.cpp
++++ b/libdl/libdl.cpp
+@@ -82,11 +82,57 @@ void android_get_LD_LIBRARY_PATH(char* buffer, size_t buffer_size) {
+ 
+ } // extern "C"
+ 
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE: trace helpers, also used by libjnivm and mcpelauncher-core
++#include <cstdarg>
++#include <cstdio>
++#include <cstring>
++#include <ctime>
++#include <unistd.h>
++#include <sys/syscall.h>
++extern "C" void lumen_trace(const char* fmt, ...) {
++  char msg[2048];
++  va_list ap;
++  va_start(ap, fmt);
++  vsnprintf(msg, sizeof(msg), fmt, ap);
++  va_end(ap);
++  timespec ts;
++  clock_gettime(CLOCK_REALTIME, &ts);
++  tm t;
++  localtime_r(&ts.tv_sec, &t);
++  // stdout + flush like the engine logger, so trace and log lines keep their real order in one file
++  fprintf(stdout, "%02d:%02d:%02d.%06ld [%ld] LTRACE %s\n", t.tm_hour, t.tm_min, t.tm_sec, ts.tv_nsec / 1000, (long)syscall(SYS_gettid), msg);
++  fflush(stdout);
++}
++// "lib+0xoff(sym+0xoff)" via the engine linker (guest libs), else "host:file+0xoff"; 4 rotating buffers per thread
++extern "C" const char* lumen_trace_where(const void* addr) {
++  static thread_local char bufs[4][384];
++  static thread_local unsigned n;
++  char* b = bufs[n++ & 3];
++  Dl_info i{};
++  bool guest = addr && __loader_dladdr(addr, &i);
++  if(!guest && !(addr && ::dladdr(addr, &i))) {
++    snprintf(b, sizeof(bufs[0]), "%p", addr);
++    return b;
++  }
++  const char* f = i.dli_fname ? strrchr(i.dli_fname, '/') : nullptr;
++  f = f ? f + 1 : (i.dli_fname ? i.dli_fname : "?");
++  int len = snprintf(b, sizeof(bufs[0]), "%s%s+0x%lx", guest ? "" : "host:", f, (unsigned long)((uintptr_t)addr - (uintptr_t)i.dli_fbase));
++  if(i.dli_sname && len > 0 && len < (int)sizeof(bufs[0]))
++    snprintf(b + len, sizeof(bufs[0]) - len, "(%s+0x%lx)", i.dli_sname, (unsigned long)((uintptr_t)addr - (uintptr_t)i.dli_saddr));
++  return b;
++}
++#endif
++
+ namespace linker::libdl {
+ 
+ __attribute__((__weak__))
+ void* dlopen(const char* filename, int flag) {
+   const void* caller_addr = __builtin_return_address(0);
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++  void* r = __loader_dlopen(filename, flag, caller_addr);
++  lumen_trace("DL dlopen(%s, 0x%x) -> %p caller=%s", filename ? filename : "(null)", flag, r, lumen_trace_where(caller_addr));
++  return r;
++#endif
+   return __loader_dlopen(filename, flag, caller_addr);
+ }
+ 
+@@ -98,12 +144,22 @@ char* dlerror() {
+ __attribute__((__weak__))
+ void* dlsym(void* handle, const char* symbol) {
+   const void* caller_addr = __builtin_return_address(0);
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++  void* r = __loader_dlsym(handle, symbol, caller_addr);
++  lumen_trace("DL dlsym(%p, %s) -> %s caller=%s", handle, symbol ? symbol : "(null)", r ? lumen_trace_where(r) : "NULL", lumen_trace_where(caller_addr));
++  return r;
++#endif
+   return __loader_dlsym(handle, symbol, caller_addr);
+ }
+ 
+ __attribute__((__weak__))
+ void* dlvsym(void* handle, const char* symbol, const char* version) {
+   const void* caller_addr = __builtin_return_address(0);
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++  void* r = __loader_dlvsym(handle, symbol, version, caller_addr);
++  lumen_trace("DL dlvsym(%p, %s, %s) -> %s caller=%s", handle, symbol ? symbol : "(null)", version ? version : "(null)", r ? lumen_trace_where(r) : "NULL", lumen_trace_where(caller_addr));
++  return r;
++#endif
+   return __loader_dlvsym(handle, symbol, version, caller_addr);
+ }
+ 
+@@ -114,6 +170,9 @@ int dladdr(const void* addr, Dl_info* info) {
+ 
+ __attribute__((__weak__))
+ int dlclose(void* handle) {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++  lumen_trace("DL dlclose(%p) caller=%s", handle, lumen_trace_where(__builtin_return_address(0)));
++#endif
+   return __loader_dlclose(handle);
+ }
+ 
+@@ -136,6 +195,11 @@ int dl_iterate_phdr(int (*cb)(struct dl_phdr_info* info, size_t size, void* data
+ __attribute__((__weak__))
+ void* android_dlopen_ext(const char* filename, int flag, const android_dlextinfo* extinfo) {
+   const void* caller_addr = __builtin_return_address(0);
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++  void* r = __loader_android_dlopen_ext(filename, flag, extinfo, caller_addr);
++  lumen_trace("DL android_dlopen_ext(%s, 0x%x, extflags=0x%llx) -> %p caller=%s", filename ? filename : "(null)", flag, extinfo ? (unsigned long long)extinfo->flags : 0ull, r, lumen_trace_where(caller_addr));
++  return r;
++#endif
+   return __loader_android_dlopen_ext(filename, flag, extinfo, caller_addr);
+ }
+ 
+diff --git a/linker/linker.cpp b/linker/linker.cpp
+index 5cc4238..0f0892f 100644
+--- a/linker/linker.cpp
++++ b/linker/linker.cpp
+@@ -379,7 +379,11 @@ static void parse_path(const char* path, const char* delimiters,
+ 
+ static void parse_LD_LIBRARY_PATH(const char* path) {
+   std::vector<std::string> ld_libary_paths;
++#ifdef _WIN32
++  parse_path(path, ";", &ld_libary_paths); // Windows paths contain ':'
++#else
+   parse_path(path, ":", &ld_libary_paths);
++#endif
+   g_default_namespace.set_ld_library_paths(std::move(ld_libary_paths));
+ }
+ 
+diff --git a/linker/linker_phdr.cpp b/linker/linker_phdr.cpp
+index 6688845..a52a9b0 100644
+--- a/linker/linker_phdr.cpp
++++ b/linker/linker_phdr.cpp
+@@ -867,6 +867,9 @@ bool ElfReader::LoadSegments() {
+     }
+     #endif
+   }
++#ifdef _WIN32
++  lumen_win_linker_event(0, name_.c_str(), phdr_table_, phdr_num_, load_bias_);
++#endif
+   return true;
+ }
+ 
+diff --git a/linker/linker_relocate.cpp b/linker/linker_relocate.cpp
+index b9e88b2..01a838a 100644
+--- a/linker/linker_relocate.cpp
++++ b/linker/linker_relocate.cpp
+@@ -114,6 +114,15 @@ static inline bool lookup_symbol(Relocator& relocator, uint32_t r_sym, const cha
+     *sym = local_sym;
+   }
+ 
++#ifdef _WIN32
++  // only on first linking: mcpelauncher_relocate re-runs relocation of a linked library with itself as the only scope
++  if (*sym == nullptr && !relocator.si->is_linked() && ELF_ST_BIND(relocator.si_symtab[r_sym].st_info) != STB_WEAK &&
++      lumen_win_missing_symbol(sym_name, relocator.si->get_realpath(), ELF_ST_TYPE(relocator.si_symtab[r_sym].st_info))) {
++    *sym = soinfo_do_lookup(sym_name, nullptr, found_in, relocator.lookup_list);
++    relocator.cache_si = *found_in;
++    relocator.cache_sym = *sym;
++  }
++#endif
+   if (*sym == nullptr) {
+     if (ELF_ST_BIND(relocator.si_symtab[r_sym].st_info) != STB_WEAK) {
+       if(!relocator.si->is_linked()) {
+diff --git a/linker/linker_soinfo.cpp b/linker/linker_soinfo.cpp
+index cb70ca1..add8c04 100644
+--- a/linker/linker_soinfo.cpp
++++ b/linker/linker_soinfo.cpp
+@@ -220,6 +220,8 @@ soinfo::soinfo(android_namespace_t* ns, const char* realpath,
+                int rtld_flags) {
+   memset(this, 0, sizeof(*this));
+   new (&symbols) decltype(symbols)();
++  // libstdc++ (MinGW) strings are not valid when zeroed, libc++ ones are
++  new (&realpath_) std::string();
+ 
+   if (realpath != nullptr) {
+     realpath_ = realpath;
+@@ -584,8 +586,18 @@ void soinfo::call_constructors() {
+   mcpelauncher_linker_notifylldb(get_realpath(), base);
+ 
+   // DT_INIT should be called before DT_INIT_ARRAY if both are present.
++#ifdef _WIN32
++  lumen_win_linker_event(1, get_realpath(), phdr, phnum, load_bias);
++#endif
+   call_function("DT_INIT", init_func_, get_realpath());
++#ifdef _WIN32
++  // DT_INIT may decrypt code (pairip): rescan before INIT_ARRAY runs it
++  lumen_win_linker_event(2, get_realpath(), phdr, phnum, load_bias);
++#endif
+   call_array("DT_INIT_ARRAY", init_array_, init_array_count_, false, get_realpath());
++#ifdef _WIN32
++  lumen_win_linker_event(3, get_realpath(), phdr, phnum, load_bias);
++#endif
+ 
+ #if 0
+ //macOS compat
+diff --git a/linker/linker_soinfo.h b/linker/linker_soinfo.h
+index 4f556fb..c5ecef4 100644
+--- a/linker/linker_soinfo.h
++++ b/linker/linker_soinfo.h
+@@ -71,8 +71,17 @@
+ 
+ ElfW(Addr) call_ifunc_resolver(ElfW(Addr) resolver_addr);
+ 
+-typedef void (*linker_dtor_function_t)();
+-typedef void (*linker_ctor_function_t)(int, char**, char**);
++#ifdef _WIN32
++// guest code is SysV ABI, the Windows host is MS x64
++#define LINKER_GUEST_ABI __attribute__((sysv_abi))
++extern "C" void lumen_win_linker_event(int ev, const char* name, const ElfW(Phdr)* phdr, size_t phnum, ElfW(Addr) load_bias);
++// the host adds a stub for an import nobody provides (to libc.so) and returns true
++extern "C" bool lumen_win_missing_symbol(const char* name, const char* lib, int elf_type);
++#else
++#define LINKER_GUEST_ABI
++#endif
++typedef void (LINKER_GUEST_ABI *linker_dtor_function_t)();
++typedef void (LINKER_GUEST_ABI *linker_ctor_function_t)(int, char**, char**);
+ 
+ // An entry within a SymbolLookupList.
+ struct SymbolLookupLib {

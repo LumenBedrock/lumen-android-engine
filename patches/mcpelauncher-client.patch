@@ -1,0 +1,460 @@
+diff --git a/src/jni/ecdsa.cpp b/src/jni/ecdsa.cpp
+index bd3ecc1..cf31ef7 100644
+--- a/src/jni/ecdsa.cpp
++++ b/src/jni/ecdsa.cpp
+@@ -1,4 +1,78 @@
+ #include "ecdsa.h"
++#ifdef LUMEN_GUEST_CORE
++// Windows guest core: P-256 through the host API (host_crypto.cpp), same behaviour as the OpenSSL code below
++#include <lumen_guest.h>
++#include <algorithm>
++#include <cstddef>
++#include <stdexcept>
++
++static const LumenHostApi* xal_api() {
++    if(!lumen_api || lumen_api->size < offsetof(LumenHostApi, sha256) + sizeof(lumen_api->sha256))
++        throw std::runtime_error("host has no crypto API");
++    return lumen_api;
++}
++
++Ecdsa::Ecdsa() = default;
++
++Ecdsa::~Ecdsa() {
++    if(hostkey)
++        xal_api()->p256_free(hostkey);
++    hostkey = nullptr;
++}
++
++void Ecdsa::generateKey(std::shared_ptr<FakeJni::JString> unique_id) {
++    if(hostkey) {
++        xal_api()->p256_free(hostkey);
++        hostkey = nullptr;
++    }
++    this->unique_id = unique_id;
++    hostkey = xal_api()->p256_generate(px, py);
++    if(!hostkey)
++        throw std::runtime_error("host failed to generate a P-256 key");
++}
++
++std::shared_ptr<FakeJni::JByteArray> Ecdsa::sign(std::shared_ptr<FakeJni::JByteArray> a) {
++    auto buf = std::make_shared<FakeJni::JByteArray>(64);
++    if(!hostkey || xal_api()->p256_sign(hostkey, a->getArray(), a->getSize(), (unsigned char*)buf->getArray()) != 0)
++        throw std::runtime_error("host failed to sign bytearray");
++    return buf;
++}
++
++std::shared_ptr<EcdsaPublicKey> Ecdsa::getPublicKey() {
++    return std::make_shared<EcdsaPublicKey>(px, py);
++}
++
++std::shared_ptr<FakeJni::JString> Ecdsa::getUniqueId() {
++    return unique_id;
++}
++
++std::shared_ptr<Ecdsa> Ecdsa::restoreKeyAndId(std::shared_ptr<Context> ctx) {
++    return nullptr;
++}
++
++// 32-byte big-endian coordinates as base64url without padding; the OpenSSL code drops leading zero bytes (BN_bn2bin), so do the same
++EcdsaPublicKey::EcdsaPublicKey(const unsigned char x[32], const unsigned char y[32]) {
++    auto enc = [](const unsigned char* v) {
++        size_t skip = 0;
++        while(skip < 32 && v[skip] == 0)
++            skip++;
++        std::string buf((const char*)v + skip, 32 - skip);
++        std::string r = Base64::encode(buf, false);
++        std::transform(r.begin(), r.end(), r.begin(), [](char c) { return c == '+' ? '-' : c == '/' ? '_' : c; });
++        return r;
++    };
++    xbase64 = enc(x);
++    ybase64 = enc(y);
++}
++
++std::shared_ptr<FakeJni::JString> EcdsaPublicKey::getBase64UrlX() {
++    return std::make_shared<FakeJni::JString>(xbase64);
++}
++
++std::shared_ptr<FakeJni::JString> EcdsaPublicKey::getBase64UrlY() {
++    return std::make_shared<FakeJni::JString>(ybase64);
++}
++#else
+ 
+ // TODO migrate to OPENSSL 3 API
+ 
+@@ -139,3 +213,5 @@ std::shared_ptr<FakeJni::JString> EcdsaPublicKey::getBase64UrlX() {
+ std::shared_ptr<FakeJni::JString> EcdsaPublicKey::getBase64UrlY() {
+     return std::make_shared<FakeJni::JString>(ybase64);
+ }
++
++#endif // LUMEN_GUEST_CORE
+diff --git a/src/jni/ecdsa.h b/src/jni/ecdsa.h
+index 2aad9b8..c99326c 100644
+--- a/src/jni/ecdsa.h
++++ b/src/jni/ecdsa.h
+@@ -1,8 +1,10 @@
+ #pragma once
+ #include <fake-jni/fake-jni.h>
++#ifndef LUMEN_GUEST_CORE
+ #include <openssl/ecdsa.h>
+ #include <openssl/obj_mac.h>
+ #include <openssl/bn.h>
++#endif
+ #include <utility>
+ #include <base64.h>
+ #include <stdexcept>
+@@ -16,7 +18,11 @@ class EcdsaPublicKey : public FakeJni::JObject {
+ public:
+     DEFINE_CLASS_NAME("com/microsoft/xal/crypto/EccPubKey")
+ 
++#ifdef LUMEN_GUEST_CORE
++    EcdsaPublicKey(const unsigned char x[32], const unsigned char y[32]);   // Windows guest core: the key lives in the host (p256_*)
++#else
+     EcdsaPublicKey(EC_KEY* eckey, EC_GROUP* ecgroup);
++#endif
+ 
+     std::shared_ptr<FakeJni::JString> getBase64UrlX();
+ 
+@@ -32,8 +38,13 @@ public:
+ 
+     void generateKey(std::shared_ptr<FakeJni::JString> unique_id);
+ 
++#ifdef LUMEN_GUEST_CORE
++    void* hostkey = nullptr;
++    unsigned char px[32] = {}, py[32] = {};
++#else
+     EC_KEY* eckey = NULL;
+     EC_GROUP* ecgroup = NULL;
++#endif
+     std::shared_ptr<FakeJni::JString> unique_id = std::make_shared<FakeJni::JString>();
+ 
+     std::shared_ptr<FakeJni::JByteArray> sign(std::shared_ptr<FakeJni::JByteArray> a);
+diff --git a/src/jni/jni_descriptors.cpp b/src/jni/jni_descriptors.cpp
+index ebf8903..8da3fb0 100644
+--- a/src/jni/jni_descriptors.cpp
++++ b/src/jni/jni_descriptors.cpp
+@@ -15,7 +15,7 @@
+ #endif
+ #include "java_types.h"
+ #include "accounts.h"
+-#ifndef NO_OPENSSL
++#if !defined(NO_OPENSSL) || defined(LUMEN_GUEST_CORE)
+ #include "ecdsa.h"
+ #endif
+ #include "webview.h"
+@@ -25,7 +25,7 @@
+ #include "playfab.h"
+ #include "signature.h"
+ #include "uuid.h"
+-#ifndef NO_OPENSSL
++#if !defined(NO_OPENSSL) || defined(LUMEN_GUEST_CORE)
+ #include "shahasher.h"
+ #endif
+ #include "securerandom.h"
+@@ -242,7 +242,7 @@ BEGIN_NATIVE_DESCRIPTOR(NativeStoreListener){Constructor<NativeStoreListener, JL
+     BEGIN_NATIVE_DESCRIPTOR(XboxLocalStorage){Function<&XboxLocalStorage::getPath>{}, "getPath"},
+     END_NATIVE_DESCRIPTOR
+ 
+-#ifndef NO_OPENSSL
++#if !defined(NO_OPENSSL) || defined(LUMEN_GUEST_CORE)
+     BEGIN_NATIVE_DESCRIPTOR(Ecdsa){Constructor<Ecdsa>{}},
+     {Function<&Ecdsa::sign>{}, "sign"},
+     {Function<&Ecdsa::getPublicKey>{}, "getPublicKey"},
+@@ -364,7 +364,7 @@ BEGIN_NATIVE_DESCRIPTOR(HTTPResponse){Function<&HTTPResponse::getStatus>{}, "get
+     END_NATIVE_DESCRIPTOR
+ #endif
+ 
+-#ifndef NO_OPENSSL
++#if !defined(NO_OPENSSL) || defined(LUMEN_GUEST_CORE)
+     BEGIN_NATIVE_DESCRIPTOR(ShaHasher){Constructor<ShaHasher>{}},
+     {Function<&ShaHasher::AddBytes>{}, "AddBytes"},
+     {Function<&ShaHasher::SignHash>{}, "SignHash"},
+diff --git a/src/jni/jni_support.cpp b/src/jni/jni_support.cpp
+index 6e6d557..dd8f2a6 100644
+--- a/src/jni/jni_support.cpp
++++ b/src/jni/jni_support.cpp
+@@ -10,7 +10,9 @@
+ #include "asset_manager.h"
+ #include "playfab.h"
+ #include "package_source.h"
++#ifndef LUMEN_GUEST_CORE // Windows guest core: no MSA daemon / CLL (needs msa-daemon-client)
+ #include "../xbox_live_helper.h"
++#endif
+ #include "http_stub.h"
+ #ifdef HAVE_PULSEAUDIO
+ #include "pulseaudio.h"
+@@ -19,7 +21,7 @@
+ #include "sdl3audio.h"
+ #endif
+ #include "accounts.h"
+-#ifndef NO_OPENSSL
++#if !defined(NO_OPENSSL) || defined(LUMEN_GUEST_CORE)
+ #include "ecdsa.h"
+ #endif
+ #include "webview.h"
+@@ -28,7 +30,7 @@
+ #include "locale.h"
+ #include "signature.h"
+ #include "uuid.h"
+-#ifndef NO_OPENSSL
++#if !defined(NO_OPENSSL) || defined(LUMEN_GUEST_CORE)
+ #include "shahasher.h"
+ #endif
+ #include "securerandom.h"
+@@ -72,7 +74,7 @@ void JniSupport::registerJniClasses() {
+ 
+     vm.registerClass<XboxInterop>();
+     vm.registerClass<XboxLocalStorage>();
+-#ifndef NO_OPENSSL
++#if !defined(NO_OPENSSL) || defined(LUMEN_GUEST_CORE)
+     vm.registerClass<Ecdsa>();
+     vm.registerClass<EcdsaPublicKey>();
+ #endif
+@@ -99,7 +101,7 @@ void JniSupport::registerJniClasses() {
+     vm.registerClass<HTTPResponse>();
+     vm.registerClass<HTTPRequest>();
+ 
+-#ifndef NO_OPENSSL
++#if !defined(NO_OPENSSL) || defined(LUMEN_GUEST_CORE)
+     vm.registerClass<ShaHasher>();
+ #endif
+     vm.registerClass<SecureRandom>();
+@@ -247,7 +249,9 @@ void JniSupport::startGame(ANativeActivity_createFunc* activityOnCreate, void* g
+     assetManager = std::make_shared<FakeAssetManager>(PathHelper::getGameDir() + "assets");
+     assetManager->clazz = vm.findClass("android/content/res/AssetManager");
+ 
++#ifndef LUMEN_GUEST_CORE
+     XboxLiveHelper::getInstance().setJvm(&vm);
++#endif
+ 
+     isGameActivity = (activityOnCreate == nullptr);
+ 
+diff --git a/src/jni/lib_http_client.cpp b/src/jni/lib_http_client.cpp
+index 3017fb6..61e3786 100644
+--- a/src/jni/lib_http_client.cpp
++++ b/src/jni/lib_http_client.cpp
+@@ -3,6 +3,12 @@
+ #include <log.h>
+ #include <curl/curl.h>
+ #include <thread>
++#ifdef LUMEN_GUEST_CORE
++#include <dlfcn.h>
++#endif
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE: request shape log (env LUMEN_HTTP_SHAPE), to diff with lumen-android.exe
++#include "../../../lumen-android-win/src/http_shape.h"
++#endif
+ 
+ using namespace std::placeholders;
+ 
+@@ -151,7 +157,13 @@ void HttpClientRequest::doRequestAsync(FakeJni::JLong sourceCall) {
+                 Log::error("HttpClient", "doRequestAsync called, HttpClientRequest is already destroyed");
+                 return;
+             }
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++            http_shape::Trace shape(curl, [](const char* l) { Log::info("HttpShape", "%s", l); });
++#endif
+             auto ret = curl_easy_perform(curl);
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++            shape.finish(curl);
++#endif
+             long response_code;
+             curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response_code);
+             anotherme = nullptr; // Clear the shared pointer to avoid dangling reference
+@@ -167,6 +179,21 @@ void HttpClientRequest::doRequestAsync(FakeJni::JLong sourceCall) {
+                 auto method = getClass().getMethod("(JLcom/xbox/httpclient/HttpClientResponse;)V", "OnRequestCompleted");
+                 method->invoke(frame.getJniEnv(), this, sourceCall, frame.getJniEnv().createLocalReference(std::make_shared<HttpClientResponse>(sourceCall, response_code, response, headers)));
+             } else {
++#ifdef LUMEN_GUEST_CORE
++                // test only (LUMEN_HTTP_OFFLINE=direct): report the failure to libHttpClient's own callback, past a mod's wrapper,
++                // so the game can be tested offline while the compatibility mod has no Google credentials
++                static auto direct = [] {
++                    const char* m = getenv("LUMEN_HTTP_OFFLINE");
++                    void* lib = m && !strcmp(m, "direct") ? dlopen("libHttpClient.Android.so", RTLD_NOW) : nullptr;
++                    return (void (*)(JNIEnv*, jobject, jlong, jstring, jstring, jstring, jboolean)) (lib ? dlsym(lib, "Java_com_xbox_httpclient_HttpClientRequest_OnRequestFailed") : nullptr);
++                }();
++                if(direct) {
++                    auto& env = frame.getJniEnv();
++                    auto str = [&](const char* s) { return (jstring) env.createLocalReference(std::make_shared<FakeJni::JString>(s)); };
++                    direct(&env, env.createLocalReference(shared_from_this()), sourceCall, str("Error"), str(""), str(""), true);
++                    return;
++                }
++#endif
+                 // Detect if https://github.com/microsoft/libHttpClient/commit/bea2069547e6d480342476cf328b651584e2ada5 is compiled into the binary
+                 if(NetworkObserver::getDescriptor()->getMethod("(Ljava/lang/String;)V", "Log")) {
+                     auto method = getClass().getMethod("(JLjava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V", "OnRequestFailed");
+diff --git a/src/jni/shahasher.cpp b/src/jni/shahasher.cpp
+index a1c1761..3a21258 100644
+--- a/src/jni/shahasher.cpp
++++ b/src/jni/shahasher.cpp
+@@ -1,4 +1,28 @@
+ #include "shahasher.h"
++#ifdef LUMEN_GUEST_CORE
++#include <lumen_guest.h>
++#include <cstddef>
++#include <cstring>
++#include <stdexcept>
++
++ShaHasher::ShaHasher() {
++}
++
++ShaHasher::~ShaHasher() {
++}
++
++void ShaHasher::AddBytes(std::shared_ptr<FakeJni::JByteArray> barray) {
++    data.append((const char*)barray->getArray(), barray->getSize());
++}
++
++std::shared_ptr<FakeJni::JByteArray> ShaHasher::SignHash() {
++    if(!lumen_api || lumen_api->size < offsetof(LumenHostApi, sha256) + sizeof(lumen_api->sha256))
++        throw std::runtime_error("host has no crypto API");
++    auto arr = std::make_shared<FakeJni::JByteArray>(32);
++    lumen_api->sha256(data.data(), data.size(), (unsigned char*)arr->getArray());
++    return arr;
++}
++#else
+ 
+ ShaHasher::ShaHasher() {
+     const EVP_MD* md = EVP_get_digestbynid(NID_sha256);
+@@ -36,3 +60,5 @@ std::shared_ptr<FakeJni::JByteArray> ShaHasher::SignHash() {
+     memcpy(arr->getArray(), md_value, md_len);
+     return arr;
+ }
++
++#endif // LUMEN_GUEST_CORE
+diff --git a/src/jni/shahasher.h b/src/jni/shahasher.h
+index 6a75264..29a48e9 100644
+--- a/src/jni/shahasher.h
++++ b/src/jni/shahasher.h
+@@ -1,9 +1,17 @@
+ #pragma once
+ #include <fake-jni/fake-jni.h>
++#ifdef LUMEN_GUEST_CORE
++#include <string>
++#else
+ #include <openssl/evp.h>
++#endif
+ 
+ class ShaHasher : public FakeJni::JObject {
++#ifdef LUMEN_GUEST_CORE
++    std::string data;   // hashed in one go by the host's sha256
++#else
+     EVP_MD_CTX *mdctx = NULL;
++#endif
+ 
+ public:
+     DEFINE_CLASS_NAME("com/microsoft/xal/crypto/ShaHasher")
+diff --git a/src/settings.cpp b/src/settings.cpp
+index 576948c..47d65e7 100644
+--- a/src/settings.cpp
++++ b/src/settings.cpp
+@@ -7,8 +7,8 @@
+ std::optional<bool> Settings::enable_imgui = {};
+ std::atomic<int> Settings::menubarsize = 0;
+ std::string Settings::clipboard;
+-bool Settings::enable_keyboard_autofocus_patches_1_20_60 = false;
+-bool Settings::enable_keyboard_autofocus_paste_patches_1_20_60 = false;
++bool Settings::enable_keyboard_autofocus_patches_1_20_60 = true;
++bool Settings::enable_keyboard_autofocus_paste_patches_1_20_60 = true;
+ bool Settings::enable_intel_sprint_strafe_patch = false;
+ bool Settings::enable_menubar = true;
+ 
+@@ -40,8 +40,8 @@ bool GameOptions::fullKeyboard = false;
+ 
+ static properties::property_list settings('=');
+ static properties::property<std::string> enable_imgui(settings, "enable_imgui", "auto");
+-static properties::property<bool> enable_keyboard_autofocus_patches_1_20_60(settings, "enable_keyboard_autofocus_patches_1_20_60", /* default if not defined*/ false);              // should be enabled on sdl3 builds by default
+-static properties::property<bool> enable_keyboard_autofocus_paste_patches_1_20_60(settings, "enable_keyboard_autofocus_paste_patches_1_20_60", /* default if not defined*/ false);  // should be enabled on sdl3 builds by default
++static properties::property<bool> enable_keyboard_autofocus_patches_1_20_60(settings, "enable_keyboard_autofocus_patches_1_20_60", /* default if not defined*/ true);              // should be enabled on sdl3 builds by default
++static properties::property<bool> enable_keyboard_autofocus_paste_patches_1_20_60(settings, "enable_keyboard_autofocus_paste_patches_1_20_60", /* default if not defined*/ true);  // should be enabled on sdl3 builds by default
+ static properties::property<bool> enable_intel_sprint_strafe_patch(settings, "enable_intel_sprint_strafe_patch", /* default if not defined*/ false);
+ static properties::property<bool> enable_menubar(settings, "enable_menubar", /* default if not defined*/ true);
+ 
+diff --git a/src/window_callbacks.cpp b/src/window_callbacks.cpp
+index 2838736..8b2a645 100644
+--- a/src/window_callbacks.cpp
++++ b/src/window_callbacks.cpp
+@@ -158,8 +158,16 @@ void WindowCallbacks::onMouseButton(double x, double y, int btn, MouseButtonActi
+             return;
+         }
+         if(btn > 3) {
+-            // Seems to get recognized same as regular Mousebuttons as Button4 or higher, but ignored from mouse
+-            return onKeyboard((KeyCode)btn, action == MouseButtonAction::PRESS ? KeyAction::PRESS : KeyAction::RELEASE, 0);
++            // Side buttons arrive as 8/9 (SDL3, GLFW, X11) or, older encodings, 4/5. The game's Android mouse path takes them as a motion event
++            // with BUTTON_BACK/FORWARD in buttonState plus actionButton set; the Lumen client mod turns that into Button5/Button6 (Button4/5 on Windows).
++            // shortcut: other buttons are ignored, they have no id
++            int side = (btn == 4 || btn == 8) ? 8 : (btn == 5 || btn == 9) ? 9 : 0;
++            if(side == 0)
++                return;
++            if(useDirectMouseInput) // the direct feed has no id for them: VK_XBUTTON1/2 as keys
++                return onKeyboard((KeyCode)(side - 3), action == MouseButtonAction::PRESS ? KeyAction::PRESS : KeyAction::RELEASE, 0);
++            actionButtonHint_ = mapMouseButtonToAndroid(side);
++            btn = side;
+         }
+         if(useDirectMouseInput)
+             Mouse::feed((char)btn, (char)(action == MouseButtonAction::PRESS ? 1 : 0), (short)x, (short)(y - menubarsize), 0, 0);
+@@ -280,6 +288,8 @@ void WindowCallbacks::sendMouseEvent(int32_t source, int32_t deviceId, int32_t a
+     event.deviceId = deviceId;
+     event.action = action;
+     event.buttonState = buttonState;
++    event.actionButton = actionButtonHint_;
++    actionButtonHint_ = 0;
+     event.precisionX = x;
+     event.precisionY = y;
+     event.pointerCount = 2;
+diff --git a/src/window_callbacks.h b/src/window_callbacks.h
+index 9a0d7ad..01a983a 100644
+--- a/src/window_callbacks.h
++++ b/src/window_callbacks.h
+@@ -55,6 +55,7 @@ private:
+     uint8_t delayedPaste = 0;
+     std::string lastPasteStr = "";
+     bool useDirectMouseInput, useDirectKeyboardInput;
++    int actionButtonHint_ = 0; // set for the next sendMouseEvent only (side buttons)
+     bool needsQueueGamepadInput = true;
+     bool sendEvents = false;
+     bool cursorLocked = false;
+diff --git a/src/xal_webview_factory.cpp b/src/xal_webview_factory.cpp
+index e27620a..022b8ae 100644
+--- a/src/xal_webview_factory.cpp
++++ b/src/xal_webview_factory.cpp
+@@ -12,6 +12,41 @@ std::unique_ptr<XalWebView> XalWebViewFactory::createXalWebView() {
+ std::unique_ptr<XalWebView> XalWebViewFactory::createXalWebView() {
+     return std::unique_ptr<XalWebView>(new XalWebViewCli());
+ }
++#elif defined(LUMEN_GUEST_CORE)
++// Windows guest core: "<LUMEN_WEBVIEW_HELPER> --xal-webview <start> <end>" through the host's run_process; the launcher
++// names itself as the helper (lumen-launcher win/xalwebview.cpp) and prints the final URL like mcpelauncher-webview
++#include <lumen_guest.h>
++#include <log.h>
++#include <cstddef>
++#include <cstdlib>
++#include <string>
++namespace {
++class XalWebViewHost : public XalWebView {
++public:
++    std::string show(std::string starturl, std::string endurlprefix) override {
++        const char* helper = getenv("LUMEN_WEBVIEW_HELPER");
++        if(!helper || !*helper || lumen_api->size < offsetof(LumenHostApi, run_process) + sizeof(lumen_api->run_process)) {
++            Log::error("XalWebView", "no Xbox sign-in window: lumen-android.exe was started without --webview-helper");
++            return "";
++        }
++        const char* args[] = {helper, "--xal-webview", starturl.c_str(), endurlprefix.c_str(), nullptr};
++        std::string out;
++        int status = -1;
++        int r = lumen_api->run_process(args, 0, [](void* u, const char* d, size_t n) { ((std::string*) u)->append(d, n); }, nullptr, &out, &status);
++        while(!out.empty() && (out.back() == '\n' || out.back() == '\r' || out.back() == ' '))
++            out.pop_back();
++        if(r != 0 || status != 0 || out.rfind(endurlprefix, 0) != 0) {
++            Log::info("XalWebView", "sign-in window closed without a result (run %d, exit %d)", r, status);
++            return "";
++        }
++        Log::info("XalWebView", "sign-in window finished");
++        return out;
++    }
++};
++}
++std::unique_ptr<XalWebView> XalWebViewFactory::createXalWebView() {
++    return std::unique_ptr<XalWebView>(new XalWebViewHost());
++}
+ #else
+ std::unique_ptr<XalWebView> XalWebViewFactory::createXalWebView() {
+     throw std::runtime_error("No XalWebView implementation available");

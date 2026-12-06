@@ -1,0 +1,35 @@
+diff --git a/include/compat.h b/include/compat.h
+index 1abf474..56b5b83 100644
+--- a/include/compat.h
++++ b/include/compat.h
+@@ -2,7 +2,9 @@
+ #include <string.h>
+ #define PAGE_SIZE 4096
+ #define PAGE_MASK (~(PAGE_SIZE - 1))
+-#if !defined(__APPLE__) && !defined(__FreeBSD__)
++#if defined(_WIN32)
++#include <win_linker_compat.h>
++#elif !defined(__APPLE__) && !defined(__FreeBSD__)
+ #define DEF_WEAK(a)
+ #define __BIONIC_ALIGN(__value, __alignment) (((__value) + (__alignment)-1) & ~((__alignment)-1))
+ #define	__predict_true(exp)	__builtin_expect((exp) != 0, 1)
+diff --git a/src/linker.cpp b/src/linker.cpp
+index fa784df..afe9c3f 100644
+--- a/src/linker.cpp
++++ b/src/linker.cpp
+@@ -36,11 +36,14 @@ int linker::unload_library(void* handle) {
+ }
+ 
+ size_t linker::get_library_base(void *handle) {
+-    return soinfo_from_handle(handle)->base;
++    auto s = soinfo_from_handle(handle);
++    return s ? s->base : 0;
+ }
+ 
+ void linker::get_library_code_region(void *handle, size_t &base, size_t &size) {
+     auto s = soinfo_from_handle(handle);
++    base = size = 0;
++    if (!s) return;
+     for (auto i = 0; i < s->phnum; i++) {
+         if (s->phdr[i].p_type == PT_LOAD && s->phdr[i].p_flags & PF_X) {
+             base = s->base + s->phdr[i].p_vaddr;

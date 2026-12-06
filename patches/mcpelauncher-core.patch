@@ -1,0 +1,310 @@
+diff --git a/src/minecraft_utils.cpp b/src/minecraft_utils.cpp
+index d7f2360..c1b048f 100644
+--- a/src/minecraft_utils.cpp
++++ b/src/minecraft_utils.cpp
+@@ -29,6 +29,10 @@
+ #include <errno.h>
+ #include <EnvPathUtil.h>
+ #include <jnivm.h>
++#ifdef LUMEN_GUEST_CORE
++#include <lumen_guest.h>
++#include <cstddef>
++#endif
+ 
+ void MinecraftUtils::workaroundLocaleBug() {
+     setenv("LC_ALL", "C", 1);  // HACK: Force set locale to one recognized by MCPE so that the outdated C++ standard library MCPE uses doesn't fail to find one
+@@ -128,6 +132,34 @@ struct GoogleCredentials {
+     const char* token;
+ };
+ 
++// the helper's answer: exit 0 and a "CRED=<email>:<token>" line on stderr
++static void finishGoogleCredentials(int status, const std::string& outputStdOut, const std::string& outputStdErr, void (*onsuccess)(GoogleCredentials creds), void (*onfailure)(const char* error)) {
++    if (status == 0) {
++        Log::info("Launcher", "Obtained Google credentials from helper"); 
++        size_t creds = outputStdErr.find("CRED=");
++        if(creds != std::string::npos) {
++            std::string credstr = outputStdErr.substr(creds + 5);
++            size_t newline = credstr.find_first_of("\r\n"); // Windows helpers end lines with CRLF; a kept '\r' broke the token
++            if(newline != std::string::npos) {
++                credstr = credstr.substr(0, newline);
++            }
++            size_t sep = credstr.find(':');
++            if(sep != std::string::npos) {
++                std::string email = credstr.substr(0, sep);
++                std::string token = credstr.substr(sep + 1);
++                onsuccess({email.c_str(), token.c_str()});
++                return;
++            }
++        }
++
++        //onsuccess({"user@example.com", "token123"});
++        onfailure(("Failed to parse Google credentials from helper output" + std::to_string(status) + " stdout: " + outputStdOut + " stderr: " + outputStdErr).data());
++    } else {
++        onfailure(("Failed to get Google credentials exit code " + std::to_string(status) + " stdout: " + outputStdOut + " stderr: " + outputStdErr).data());
++    }
++}
++
++#ifndef LUMEN_GUEST_CORE // Windows guest core: no fork/exec, no mcpelauncher-ui-qt
+ static std::string getUiExecutablePath() {
+     std::string path;
+ #ifndef MCPELAUNCHER_UI_PATH
+@@ -142,6 +174,16 @@ static std::string getUiExecutablePath() {
+ 
+ static void requestGoogleCredentials(void (*onsuccess)(GoogleCredentials creds), void (*onfailure)(const char* error)) {
+     const void* caller_addr = __builtin_return_address(0);
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++    lumen_trace("MODAPI mcpelauncher_request_google_credentials(onsuccess=%s, onfailure=%s) caller=%s", lumen_trace_where((void*)onsuccess), lumen_trace_where((void*)onfailure), lumen_trace_where(caller_addr));
++    // shortcut: one pending request at a time (the mod makes one); the token itself is never printed
++    static void (*lumenOnSuccess)(GoogleCredentials);
++    static void (*lumenOnFailure)(const char*);
++    lumenOnSuccess = onsuccess;
++    lumenOnFailure = onfailure;
++    onsuccess = [](GoogleCredentials c) { lumen_trace("MODAPI google credentials -> engine calls mod onsuccess"); lumenOnSuccess(c); };
++    onfailure = [](const char* e) { lumen_trace("MODAPI google credentials -> engine calls mod onfailure(\"%s\")", e); lumenOnFailure(e); };
++#endif
+     Dl_info info;
+     if(linker::dladdr(caller_addr, &info) != 0) {
+         Log::info("Launcher", "Google credentials requested from %s", info.dli_fname);
+@@ -220,36 +262,43 @@ static void requestGoogleCredentials(void (*onsuccess)(GoogleCredentials creds),
+             }
+ 
+             status = WEXITSTATUS(status);
+-
+-            if (status == 0) {
+-                Log::info("Launcher", "Obtained Google credentials from helper"); 
+-                size_t creds = outputStdErr.find("CRED=");
+-                if(creds != std::string::npos) {
+-                    std::string credstr = outputStdErr.substr(creds + 5);
+-                    size_t newline = credstr.find('\n');
+-                    if(newline != std::string::npos) {
+-                        credstr = credstr.substr(0, newline);
+-                    }
+-                    size_t sep = credstr.find(':');
+-                    if(sep != std::string::npos) {
+-                        std::string email = credstr.substr(0, sep);
+-                        std::string token = credstr.substr(sep + 1);
+-                        onsuccess({email.c_str(), token.c_str()});
+-                        return;
+-                    }
+-                }
+-
+-                //onsuccess({"user@example.com", "token123"});
+-                onfailure(("Failed to parse Google credentials from helper output" + std::to_string(status) + " stdout: " + outputStdOut + " stderr: " + outputStdErr).data());
+-            } else {
+-                onfailure(("Failed to get Google credentials exit code " + std::to_string(status) + " stdout: " + outputStdOut + " stderr: " + outputStdErr).data());
+-            }
++            finishGoogleCredentials(status, outputStdOut, outputStdErr, onsuccess, onfailure);
+         }
+     } else {
+         Log::error("Launcher", "Google credentials requested from unknown caller");
+         onfailure("Unknown caller");
+     }
+ }
++#else
++// the same helper call as above through the host's run_process; the launcher names the helper in LUMEN_CREDENTIALS_HELPER
++static void requestGoogleCredentials(void (*onsuccess)(GoogleCredentials creds), void (*onfailure)(const char* error)) {
++    const void* caller_addr = __builtin_return_address(0);
++    const char* helper = getenv("LUMEN_CREDENTIALS_HELPER");
++    if(!helper || !*helper || lumen_api->size < offsetof(LumenHostApi, run_process) + sizeof(lumen_api->run_process)) {
++        Log::info("Launcher", "Google credentials requested, no helper in the Windows guest core");
++        onfailure("no Google credentials helper on Windows");
++        return;
++    }
++    Dl_info info;
++    if(linker::dladdr(caller_addr, &info) == 0) {
++        Log::error("Launcher", "Google credentials requested from unknown caller");
++        onfailure("Unknown caller");
++        return;
++    }
++    Log::info("Launcher", "Google credentials requested from %s", info.dli_fname);
++    const char* args[] = {helper, "--request-google-credentials", "-v", "--mod", info.dli_fname, nullptr};
++    Log::info("Launcher", "Executing google credentials helper: %s", args[0]);
++    std::string out[2]; // stdout, stderr
++    int status = 0;
++    int r = lumen_api->run_process(args, 0, [](void* u, const char* d, size_t n) { ((std::string*) u)[0].append(d, n); },
++                                   [](void* u, const char* d, size_t n) { ((std::string*) u)[1].append(d, n); }, out, &status);
++    if(r != 0) {
++        onfailure(("Failed to run the Google credentials helper " + std::string(helper) + " (see the host log)").data());
++        return;
++    }
++    finishGoogleCredentials(status, out[0], out[1], onsuccess, onfailure);
++}
++#endif
+ template<bool isStatic, bool isGetter, bool isSetter, typename T> struct ModHandle;
+ template<typename T> struct ModHandle<true, false, false, T> : public jnivm::MethodHandle {
+ public:
+@@ -385,6 +434,20 @@ bool createModFunction(const std::shared_ptr<jnivm::Method>& method, const char
+     return true;
+ }
+ 
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++static void lumenModVlog(LogLevel level, const char* tag, const char* text, va_list args) {
++    lumen_trace("MODAPI mcpelauncher_vlog(%d, %s, \"%s\") caller=%s", (int)level, tag, text, lumen_trace_where(__builtin_return_address(0)));
++    Log::vlog(level, tag, text, args);
++}
++static void lumenModLog(LogLevel level, const char* tag, const char* text, ...) {
++    lumen_trace("MODAPI mcpelauncher_log(%d, %s, \"%s\") caller=%s", (int)level, tag, text, lumen_trace_where(__builtin_return_address(0)));
++    va_list args;
++    va_start(args, text);
++    Log::vlog(level, tag, text, args);
++    va_end(args);
++}
++#endif
++
+ std::unordered_map<std::string, void*> MinecraftUtils::getApi() {
+     std::unordered_map<std::string, void*> syms;
+     // Deprecated use android liblog
+@@ -446,9 +509,15 @@ std::unordered_map<std::string, void*> MinecraftUtils::getApi() {
+         return memcpy(address, data, size);
+     };
+ #endif
++#ifdef LUMEN_GUEST_CORE // Windows guest core: the host libraries a mod asks for are served by guest-core/src/host_libs.cpp
++    syms["mcpelauncher_host_dlopen"] = (void*)lumen_host_dlopen;
++    syms["mcpelauncher_host_dlsym"] = (void*)lumen_host_dlsym;
++    syms["mcpelauncher_host_dlclose"] = (void*)lumen_host_dlclose;
++#else
+     syms["mcpelauncher_host_dlopen"] = (void*)dlopen;
+     syms["mcpelauncher_host_dlsym"] = (void*)dlsym;
+     syms["mcpelauncher_host_dlclose"] = (void*)dlclose;
++#endif
+     syms["mcpelauncher_relocate"] = (void*)+[](void* handle, const char* name, void* hook) {
+         linker::relocate(handle, {{name, hook}});
+     };
+@@ -541,6 +610,109 @@ std::unordered_map<std::string, void*> MinecraftUtils::getApi() {
+         return false;
+     };
+ 
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE: every function entry above is replaced by a wrapper that traces, then calls the original
++    syms["mcpelauncher_log"] = (void*)lumenModLog;
++    syms["mcpelauncher_vlog"] = (void*)lumenModVlog;
++    static auto oPreinithook2 = (void (*)(const char*, void*, void*, void (*)(void*, void*)))syms["mcpelauncher_preinithook2"];
++    syms["mcpelauncher_preinithook2"] = (void*)+[](const char* name, void* sym, void* user, void (*cb)(void*, void*)) {
++        lumen_trace("MODAPI mcpelauncher_preinithook2(%s, sym=%s, user=%p, cb=%s) caller=%s", name, lumen_trace_where(sym), user, lumen_trace_where((void*)cb), lumen_trace_where(__builtin_return_address(0)));
++        oPreinithook2(name, sym, user, cb);
++    };
++    static auto oPreinithook = (void (*)(const char*, void*, void**))syms["mcpelauncher_preinithook"];
++    syms["mcpelauncher_preinithook"] = (void*)+[](const char* name, void* sym, void** orig) {
++        lumen_trace("MODAPI mcpelauncher_preinithook(%s, sym=%s, orig=%p) caller=%s", name, lumen_trace_where(sym), (void*)orig, lumen_trace_where(__builtin_return_address(0)));
++        oPreinithook(name, sym, orig);
++    };
++    static auto oHook = (void* (*)(void*, void*, void**))syms["mcpelauncher_hook"];
++    syms["mcpelauncher_hook"] = (void*)+[](void* sym, void* hook, void** orig) {
++        auto r = oHook(sym, hook, orig);
++        lumen_trace("MODAPI mcpelauncher_hook(sym=%s, hook=%s, orig=%p) -> %p caller=%s", lumen_trace_where(sym), lumen_trace_where(hook), (void*)orig, r, lumen_trace_where(__builtin_return_address(0)));
++        return r;
++    };
++    static auto oHook2 = (void* (*)(void*, const char*, void*, void**))syms["mcpelauncher_hook2"];
++    syms["mcpelauncher_hook2"] = (void*)+[](void* lib, const char* sym, void* hook, void** orig) {
++        auto r = oHook2(lib, sym, hook, orig);
++        lumen_trace("MODAPI mcpelauncher_hook2(lib=%p, %s, hook=%s, orig=%p) -> %p caller=%s", lib, sym, lumen_trace_where(hook), (void*)orig, r, lumen_trace_where(__builtin_return_address(0)));
++        return r;
++    };
++    static auto oAddLib = (void (*)(void*))syms["mcpelauncher_hook2_add_library"];
++    syms["mcpelauncher_hook2_add_library"] = (void*)+[](void* lib) {
++        lumen_trace("MODAPI mcpelauncher_hook2_add_library(%p) caller=%s", lib, lumen_trace_where(__builtin_return_address(0)));
++        oAddLib(lib);
++    };
++    static auto oRemoveLib = (void (*)(void*))syms["mcpelauncher_hook2_remove_library"];
++    syms["mcpelauncher_hook2_remove_library"] = (void*)+[](void* lib) {
++        lumen_trace("MODAPI mcpelauncher_hook2_remove_library(%p) caller=%s", lib, lumen_trace_where(__builtin_return_address(0)));
++        oRemoveLib(lib);
++    };
++    static auto oHookDelete = (void (*)(void*))syms["mcpelauncher_hook2_delete"];
++    syms["mcpelauncher_hook2_delete"] = (void*)+[](void* hook) {
++        lumen_trace("MODAPI mcpelauncher_hook2_delete(%p) caller=%s", hook, lumen_trace_where(__builtin_return_address(0)));
++        oHookDelete(hook);
++    };
++    static auto oHookApply = (void (*)())syms["mcpelauncher_hook2_apply"];
++    syms["mcpelauncher_hook2_apply"] = (void*)+[]() {
++        lumen_trace("MODAPI mcpelauncher_hook2_apply() caller=%s", lumen_trace_where(__builtin_return_address(0)));
++        oHookApply();
++    };
++    static auto oPatch = (void* (*)(void*, void*, size_t))syms["mcpelauncher_patch"];
++    syms["mcpelauncher_patch"] = (void*)+[](void* address, void* data, size_t size) -> void* {
++        lumen_trace("MODAPI mcpelauncher_patch(%s, data=%p, size=%zu) caller=%s", lumen_trace_where(address), data, size, lumen_trace_where(__builtin_return_address(0)));
++        return oPatch(address, data, size);
++    };
++    static auto oHostDlopen = (void* (*)(const char*, int))syms["mcpelauncher_host_dlopen"];
++    syms["mcpelauncher_host_dlopen"] = (void*)+[](const char* name, int flags) {
++        auto r = oHostDlopen(name, flags);
++        lumen_trace("MODAPI mcpelauncher_host_dlopen(%s, 0x%x) -> %p caller=%s", name ? name : "(null)", flags, r, lumen_trace_where(__builtin_return_address(0)));
++        return r;
++    };
++    static auto oHostDlsym = (void* (*)(void*, const char*))syms["mcpelauncher_host_dlsym"];
++    syms["mcpelauncher_host_dlsym"] = (void*)+[](void* handle, const char* name) {
++        auto r = oHostDlsym(handle, name);
++        lumen_trace("MODAPI mcpelauncher_host_dlsym(%p, %s) -> %p caller=%s", handle, name, r, lumen_trace_where(__builtin_return_address(0)));
++        return r;
++    };
++    static auto oHostDlclose = (int (*)(void*))syms["mcpelauncher_host_dlclose"];
++    syms["mcpelauncher_host_dlclose"] = (void*)+[](void* handle) {
++        lumen_trace("MODAPI mcpelauncher_host_dlclose(%p) caller=%s", handle, lumen_trace_where(__builtin_return_address(0)));
++        return oHostDlclose(handle);
++    };
++    static auto oRelocate = (void (*)(void*, const char*, void*))syms["mcpelauncher_relocate"];
++    syms["mcpelauncher_relocate"] = (void*)+[](void* handle, const char* name, void* hook) {
++        lumen_trace("MODAPI mcpelauncher_relocate(%p, %s, %s) caller=%s", handle, name, lumen_trace_where(hook), lumen_trace_where(__builtin_return_address(0)));
++        oRelocate(handle, name, hook);
++    };
++    static auto oRelocate2 = (void (*)(void*, size_t, hook_entry*))syms["mcpelauncher_relocate2"];
++    syms["mcpelauncher_relocate2"] = (void*)+[](void* handle, size_t count, hook_entry* entries) {
++        lumen_trace("MODAPI mcpelauncher_relocate2(%p, count=%zu) caller=%s", handle, count, lumen_trace_where(__builtin_return_address(0)));
++        for(size_t i = 0; i < count; i++)
++            lumen_trace("MODAPI   relocate2[%zu] %s -> %s", i, entries[i].name, lumen_trace_where(entries[i].hook));
++        oRelocate2(handle, count, entries);
++    };
++    static auto oLoadLibrary = (void (*)(const char*, size_t, hook_entry*))syms["mcpelauncher_load_library"];
++    syms["mcpelauncher_load_library"] = (void*)+[](const char* name, size_t count, hook_entry* entries) {
++        lumen_trace("MODAPI mcpelauncher_load_library(%s, count=%zu) caller=%s", name, count, lumen_trace_where(__builtin_return_address(0)));
++        for(size_t i = 0; i < count; i++)
++            lumen_trace("MODAPI   load_library[%zu] %s -> %s", i, entries[i].name, lumen_trace_where(entries[i].hook));
++        oLoadLibrary(name, count, entries);
++    };
++    syms["mcpelauncher_unload_library"] = (void*)+[](void* handle) {
++        lumen_trace("MODAPI mcpelauncher_unload_library(%p) caller=%s", handle, lumen_trace_where(__builtin_return_address(0)));
++        return linker::unload_library(handle);
++    };
++    syms["mcpelauncher_dlclose_unlocked"] = (void*)+[](void* handle) {
++        lumen_trace("MODAPI mcpelauncher_dlclose_unlocked(%p) caller=%s", handle, lumen_trace_where(__builtin_return_address(0)));
++        return linker::dlclose_unlocked(handle);
++    };
++    static auto oRegister = (bool (*)(JNIEnv*, jclass, int, const char*, const char*, jvalue (*)(JNIEnv*, jobject, jvalue*)))syms["jnivm_register_method"];
++    syms["jnivm_register_method"] = (void*)+[](JNIEnv* env, jclass cl, int type, const char* name, const char* signature, jvalue (*cbk)(JNIEnv* env, jobject thiz, jvalue* values)) -> bool {
++        bool r = oRegister(env, cl, type, name, signature, cbk);
++        lumen_trace("MODAPI jnivm_register_method(class=%s, type=%d[%s%s%s%s], name=%s, signature=%s, cbk=%s) -> %d caller=%s", cl ? ((jnivm::Class*)cl)->nativeprefix.data() : "(null)", type,
++            type & 1 ? "static " : "instance ", type & 2 ? "method" : "", type & 4 ? "getter" : "", type & 8 ? "setter" : "", name, signature, lumen_trace_where((void*)cbk), (int)r, lumen_trace_where(__builtin_return_address(0)));
++        return r;
++    };
++#endif
++
+     return syms;
+ }
+ 
+diff --git a/src/mod_loader.cpp b/src/mod_loader.cpp
+index 27e1085..5fb7477 100644
+--- a/src/mod_loader.cpp
++++ b/src/mod_loader.cpp
+@@ -19,6 +19,9 @@ void* ModLoader::loadMod(std::string const& path, bool preinit) {
+     extinfo.flags = ANDROID_DLEXT_MCPELAUNCHER_HOOKS;
+     extinfo.mcpelauncher_hooks = hooks.data();
+     void* handle = linker::dlopen_ext(path.c_str(), 0, &extinfo);
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++    lumen_trace("MOD dlopen_ext %s preinit=%d -> %p", path.c_str(), (int)preinit, handle);
++#endif
+     if (handle == nullptr) {
+         Log::error("ModLoader", "Failed to load mod %s: %s", path.c_str(), linker::dlerror());
+         return nullptr;
+@@ -50,7 +53,13 @@ void* ModLoader::loadMod(std::string const& path, bool preinit) {
+         Log::warn("ModLoader", "Mod %s does not have a %s function", path.c_str(), initname);
+         return handle;
+     }
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++    lumen_trace("MOD calling %s of %s fn=%s", initname, path.c_str(), lumen_trace_where((void*)initFunc));
++#endif
+     initFunc();
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++    lumen_trace("MOD %s returned (%s)", initname, path.c_str());
++#endif
+ 
+     return handle;
+ }

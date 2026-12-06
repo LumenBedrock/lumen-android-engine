@@ -1,0 +1,4 @@
+{
+  global: lumen_core_main;
+  local: *;
+};

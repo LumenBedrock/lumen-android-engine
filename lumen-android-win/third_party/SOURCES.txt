@@ -1,0 +1,24 @@
+Third-party binaries for lumen-android.exe (Windows build), fetched 2026-12-05 (dl/ keeps the original archives):
+- SDL3-3.4.20: https://github.com/libsdl-org/SDL/releases/download/release-3.4.20/SDL3-devel-3.4.20-mingw.tar.gz
+  sha256 d2d3bf3fb97a90b22e908a306d7362631ef1bab229d988fe6669595dc29cd9ed (zlib licence)
+- angle/libEGL.dll, angle/libGLESv2.dll: ANGLE from MSYS2,
+  https://repo.msys2.org/mingw/ucrt64/mingw-w64-ucrt-x86_64-angleproject-2.1.r25748.890b5d8f-6-any.pkg.tar.zst
+  sha256 3c184061a3a3ef6478055e11eb786e20c40e62c1c239a1d65bf1399b7e2e7113 (BSD licence, angle/LICENSE-angleproject)
+  needs libstdc++-6.dll, libgcc_s_seh-1.dll, libwinpthread-1.dll, zlib1.dll: copied from the MinGW toolchain at build time.
+- gles-headers/: Khronos GLES 3.2 + gl2ext headers copied from Android NDK r30 sysroot (MIT/Khronos licence), used to generate src/gl_thunks.inc
+- curl/: HTTP stack of the host (libcurl.dll, libssl-3-x64.dll, libcrypto-3-x64.dll, libnghttp2.dll, include/curl, lib/libcurl.dll.a),
+  built 2026-12-06 from source by curl/build.sh with the MinGW-w64 GCC toolchain; the versions of the Linux engine's flatpak
+  runtime (org.kde.Platform 6.10: libcurl 8.21.0, OpenSSL 3.5.7, nghttp2 1.66.0). dl/ keeps the archives.
+  - https://curl.se/download/curl-8.21.0.tar.xz
+    sha256 aa1b66a70eace83dc624508745646c08ae561de512ab403adffb93ac87fc72e6 (curl licence, curl/COPYING-curl)
+    signature dl/curl-8.21.0.tar.xz.asc: good, key 27EDEAF22F3ABCEB50DB9A125CC908FDB71E12C2 (Daniel Stenberg)
+  - https://github.com/openssl/openssl/releases/download/openssl-3.5.7/openssl-3.5.7.tar.gz
+    sha256 a8c0d28a529ca480f9f36cf5792e2cd21984552a3c8e4aa11a24aa31aeac98e8, matches the release's .sha256 file (Apache 2.0, curl/LICENSE-openssl.txt)
+  - https://github.com/nghttp2/nghttp2/releases/download/v1.66.0/nghttp2-1.66.0.tar.xz
+    sha256 00ba1bdf0ba2c74b2a4fe6c8b1069dc9d82f82608af24442d430df97c6f9e631, signature not checked (MIT, curl/COPYING-nghttp2)
+  - built files: libcurl.dll deb62cb9087d89ec60bc46d0f88d2f7d707030c07b3b5cbf07b49959e44eeb5a,
+    libssl-3-x64.dll 8de4174f28a28c4352ddaf8d564bf0cdb4b7920376a061fa4e25f720a9689568,
+    libcrypto-3-x64.dll ec60c876f75dc855b77ed1d9feadf88d48c31841797b1303dbcd70ec7cb86bd8,
+    libnghttp2.dll 9818daa43f75e605a39b1bb6123b34a44d2dc80bf820706af44a16ac36138dc4
+    (two earlier builds in different folders had the same OpenSSL code and differed in libcurl/nghttp2 only by embedded
+    build paths, which build.sh now maps away with -ffile-prefix-map)

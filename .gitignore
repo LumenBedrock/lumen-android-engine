@@ -1,0 +1,7 @@
+build-*/
+lumen-android-win/third_party/dl/
+lumen-android-win/third_party/SDL3-3.4.20/
+lumen-android-win/third_party/angle/*.dll
+lumen-android-win/third_party/curl/bin/
+lumen-android-win/third_party/curl/lib/
+lumen-android-win/third_party/curl/include/

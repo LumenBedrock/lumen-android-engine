@@ -1,0 +1,54 @@
+[submodule "android-support-headers"]
+	path = android-support-headers
+	url = https://github.com/minecraft-linux/android-support-headers.git
+[submodule "arg-parser"]
+	path = arg-parser
+	url = https://github.com/minecraft-linux/arg-parser.git
+[submodule "axml-parser"]
+	path = axml-parser
+	url = https://github.com/MCMrARM/axml-parser
+[submodule "base64"]
+	path = base64
+	url = https://github.com/minecraft-linux/base64.git
+[submodule "file-picker"]
+	path = file-picker
+	url = https://github.com/minecraft-linux/file-picker.git
+[submodule "file-util"]
+	path = file-util
+	url = https://github.com/minecraft-linux/file-util.git
+[submodule "game-window"]
+	path = game-window
+	url = https://github.com/minecraft-linux/game-window.git
+[submodule "libc-shim"]
+	path = libc-shim
+	url = https://github.com/minecraft-linux/libc-shim.git
+[submodule "libjnivm"]
+	path = libjnivm
+	url = https://github.com/ChristopherHX/libjnivm.git
+[submodule "logger"]
+	path = logger
+	url = https://github.com/minecraft-linux/logger.git
+[submodule "mcpelauncher-apkinfo"]
+	path = mcpelauncher-apkinfo
+	url = https://github.com/minecraft-linux/mcpelauncher-apkinfo
+[submodule "mcpelauncher-client"]
+	path = mcpelauncher-client
+	url = https://github.com/minecraft-linux/mcpelauncher-client.git
+[submodule "mcpelauncher-common"]
+	path = mcpelauncher-common
+	url = https://github.com/minecraft-linux/mcpelauncher-common.git
+[submodule "mcpelauncher-core"]
+	path = mcpelauncher-core
+	url = https://github.com/minecraft-linux/mcpelauncher-core.git
+[submodule "minecraft-imported-symbols"]
+	path = minecraft-imported-symbols
+	url = https://github.com/minecraft-linux/minecraft-imported-symbols.git
+[submodule "properties-parser"]
+	path = properties-parser
+	url = https://github.com/minecraft-linux/properties-parser.git
+[submodule "mcpelauncher-linker"]
+	path = mcpelauncher-linker
+	url = https://github.com/minecraft-linux/mcpelauncher-linker.git
+[submodule "mcpelauncher-linux-bin"]
+	path = mcpelauncher-linux-bin
+	url = https://github.com/minecraft-linux/mcpelauncher-linux-bin.git

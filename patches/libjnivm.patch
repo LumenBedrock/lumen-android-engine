@@ -1,0 +1,366 @@
+diff --git a/include/jnivm/method.h b/include/jnivm/method.h
+index bbba0f7..7bbc9b8 100644
+--- a/include/jnivm/method.h
++++ b/include/jnivm/method.h
+@@ -7,6 +7,11 @@
+ 
+ #include "methodhandlebase.h"
+ 
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE: defined in mcpelauncher-linker/bionic/libdl/libdl.cpp
++extern "C" void lumen_trace(const char* fmt, ...);
++extern "C" const char* lumen_trace_where(const void* addr);
++#endif
++
+ namespace jnivm {
+     class Class;
+     class ENV;
+@@ -95,6 +100,9 @@ namespace jnivm {
+ 
+ template<class T, class... param> jvalue jnivm::Method::j2invoke(JNIEnv &env, T cl, param ...params) {
+     jvalue ret;
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++    lumen_trace("JNI engine invokes Java method %s %s -> %s", name.data(), signature.data(), native ? lumen_trace_where(native) : "(no native, via Call*MethodA)");
++#endif
+     if(native) {
+         auto type = signature[signature.find_last_of(')') + 1];
+         switch (type) {
+diff --git a/src/baron/jvm.cpp b/src/baron/jvm.cpp
+index d933aee..60174a3 100644
+--- a/src/baron/jvm.cpp
++++ b/src/baron/jvm.cpp
+@@ -1,4 +1,7 @@
+ #include <baron/baron.h>
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++#include "../jnivm/internal/log.h"
++#endif
+ #include <iostream>
+ #include <stdexcept>
+ 
+@@ -22,6 +25,9 @@ std::shared_ptr<jnivm::ENV> Baron::Jvm::CreateEnv() {
+         hook(tmpl);
+     }
+     tmpl.FindClass = [](JNIEnv *env, const char *name) -> jclass {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE: hand the guest caller to the jnivm lookups below
++        LUMEN_ENTRY;
++#endif
+         jclass ret = GetNativeInterfaceTemplate<true>().FindClass(env, name);
+         if(ret)
+             return ret;
+@@ -32,6 +38,9 @@ std::shared_ptr<jnivm::ENV> Baron::Jvm::CreateEnv() {
+         return nullptr;
+     };
+     tmpl.GetMethodID = [](JNIEnv *env, jclass c, const char *n, const char *s) -> jmethodID {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE: hand the guest caller to the jnivm lookups below
++        LUMEN_ENTRY;
++#endif
+         jmethodID ret = GetNativeInterfaceTemplate<true>().GetMethodID(env, c, n, s);
+         if(ret)
+             return ret;
+@@ -42,6 +51,9 @@ std::shared_ptr<jnivm::ENV> Baron::Jvm::CreateEnv() {
+         return nullptr;
+     };
+     tmpl.GetStaticMethodID = [](JNIEnv *env, jclass c, const char *n, const char *s) -> jmethodID {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE: hand the guest caller to the jnivm lookups below
++        LUMEN_ENTRY;
++#endif
+         jmethodID ret = GetNativeInterfaceTemplate<true>().GetStaticMethodID(env, c, n, s);
+         if(ret)
+             return ret;
+@@ -52,6 +64,9 @@ std::shared_ptr<jnivm::ENV> Baron::Jvm::CreateEnv() {
+         return nullptr;
+     };
+     tmpl.GetFieldID = [](JNIEnv *env, jclass c, const char *n, const char *s) -> jfieldID  {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE: hand the guest caller to the jnivm lookups below
++        LUMEN_ENTRY;
++#endif
+         jfieldID  ret = GetNativeInterfaceTemplate<true>().GetFieldID(env, c, n, s);
+         if(ret)
+             return ret;
+@@ -62,6 +77,9 @@ std::shared_ptr<jnivm::ENV> Baron::Jvm::CreateEnv() {
+         return nullptr;
+     };
+     tmpl.GetStaticFieldID = [](JNIEnv *env, jclass c, const char *n, const char *s) -> jfieldID  {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE: hand the guest caller to the jnivm lookups below
++        LUMEN_ENTRY;
++#endif
+         jfieldID  ret = GetNativeInterfaceTemplate<true>().GetStaticFieldID(env, c, n, s);
+         if(ret)
+             return ret;
+diff --git a/src/fake-jni/fake-jni.cpp b/src/fake-jni/fake-jni.cpp
+index a06bc77..2dc711e 100644
+--- a/src/fake-jni/fake-jni.cpp
++++ b/src/fake-jni/fake-jni.cpp
+@@ -62,8 +62,14 @@ FakeJni::Jvm::libinst::libinst(const std::string &rpath, JavaVM *javaVM, FakeJni
+ 	handle = loptions.dlopen(rpath.c_str(), RTLD_LAZY);
+ 	if(handle) {
+ 		auto JNI_OnLoad = (jint (*)(JavaVM* vm, void* reserved))loptions.dlsym(handle, "JNI_OnLoad");
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++		lumen_trace("JNI attachLibrary %s handle=%p JNI_OnLoad=%s", rpath.c_str(), handle, JNI_OnLoad ? lumen_trace_where((void*)JNI_OnLoad) : "(none)");
++#endif
+ 		if (JNI_OnLoad) {
+ 			JNI_OnLoad(javaVM, nullptr);
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++			lumen_trace("JNI JNI_OnLoad returned for %s", rpath.c_str());
++#endif
+ 		}
+ 	} else if(!rpath.empty() && rpath.find("/") == std::string::npos && rpath.find(".") == std::string::npos) {
+ 		handle = loptions.dlopen(nullptr, RTLD_LAZY);
+diff --git a/src/jnivm/internal/field.cpp b/src/jnivm/internal/field.cpp
+index e2e44cd..b110573 100644
+--- a/src/jnivm/internal/field.cpp
++++ b/src/jnivm/internal/field.cpp
+@@ -10,6 +10,16 @@ using namespace jnivm;
+ 
+ template<bool isStatic, bool ReturnNull, bool trace>
+ jfieldID jnivm::GetFieldID(JNIEnv *env, jclass cl_, const char *name, const char *type) {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE: the result is traced after the call, outside cl->mtx
++    if(trace) {
++        const void* lra = LumenEntry::peek(__builtin_return_address(0));
++        auto r = GetFieldID<isStatic, ReturnNull, false>(env, cl_, name, type);
++        auto lcl = JNITypes<std::shared_ptr<Class>>::JNICast(ENV::FromJNIEnv(env), cl_);
++        bool known = r && (((Field*)r)->getnativehandle || ((Field*)r)->setnativehandle);
++        lumen_trace("JNI Get%sFieldID %s.%s %s -> %s caller=%s", isStatic ? "Static" : "", lcl ? lcl->nativeprefix.data() : "(null class)", name, type, !r ? "NULL (not found)" : known ? "found [engine/mod]" : "NOT IMPLEMENTED (id without getter/setter)", lumen_trace_where(lra));
++        return r;
++    }
++#endif
+     auto cl = JNITypes<std::shared_ptr<Class>>::JNICast(ENV::FromJNIEnv(env), cl_);
+     std::lock_guard<std::mutex> lock(cl->mtx);
+     std::string &classname = cl->name;
+diff --git a/src/jnivm/internal/log.h b/src/jnivm/internal/log.h
+index 282556e..00eb885 100644
+--- a/src/jnivm/internal/log.h
++++ b/src/jnivm/internal/log.h
+@@ -4,4 +4,19 @@
+ #define LOG(...) Log::debug(__VA_ARGS__)
+ #else
+ #define LOG(tag, format, ...) printf("[" tag "]: " format "\n" , ##__VA_ARGS__)
+-#endif
+\ No newline at end of file
++#endif
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE: helpers defined in mcpelauncher-linker/bionic/libdl/libdl.cpp
++extern "C" void lumen_trace(const char* fmt, ...);
++extern "C" const char* lumen_trace_where(const void* addr);
++// Carries the return address of the outermost JNI entry (e.g. CallVoidMethod -> ...V -> ...A) to the traced line
++struct LumenEntry {
++    static const void*& ra() { static thread_local const void* v = nullptr; return v; }
++    bool owner;
++    explicit LumenEntry(const void* r) : owner(!ra()) { if(owner) ra() = r; }
++    ~LumenEntry() { if(owner) ra() = nullptr; }
++    // consumed, so JNI calls nested inside a dispatched handler report their own caller
++    static const void* take(const void* own) { auto r = ra() ? ra() : own; ra() = nullptr; return r; }
++    static const void* peek(const void* own) { return ra() ? ra() : own; }
++};
++#define LUMEN_ENTRY LumenEntry lumenEntry_(__builtin_return_address(0))
++#endif
+diff --git a/src/jnivm/internal/method.cpp b/src/jnivm/internal/method.cpp
+index a9fe678..27fac3c 100644
+--- a/src/jnivm/internal/method.cpp
++++ b/src/jnivm/internal/method.cpp
+@@ -4,8 +4,33 @@
+ 
+ using namespace jnivm;
+ 
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++#include <typeinfo>
++#include <cstring>
++#include <jnivm/string.h>
++static const char* lumenKind(Method* m) {
++    if(m && m->nativehandle) return strstr(typeid(*m->nativehandle).name(), "ModHandle") ? "mod-handler" : "engine";
++    return m && m->native ? "NOTHING(only a RegisterNatives native; jnivm Call* does not run it)" : "NOTHING(default value)";
++}
++static void lumenTraceCall(const char* what, JNIEnv* env, Class* cl, Method* m, const jvalue* param, const void* lra) {
++    std::string arg;  // first String argument, e.g. the program name passed to VMRunner.invoke
++    if(m && param && m->signature.compare(0, 19, "(Ljava/lang/String;") == 0 && param[0].l) {
++        auto str = JNITypes<std::shared_ptr<String>>::JNICast(ENV::FromJNIEnv(env), param[0].l);
++        if(str) arg = " arg0=\"" + std::string(str->data()) + "\"";
++    }
++    lumen_trace("JNI %s %s.%s %s%s -> %s caller=%s", what, cl ? cl->nativeprefix.data() : "???", m ? m->name.data() : "???", m ? m->signature.data() : "???", arg.c_str(), lumenKind(m), lumen_trace_where(lra));
++}
++static void lumenTraceMid(bool isStatic, bool native, Class* cl, const char* name, const char* sig, const char* res, const void* lra) {
++    lumen_trace("JNI Get%sMethodID %s.%s %s -> %s caller=%s", native ? "Native" : isStatic ? "Static" : "", cl ? cl->nativeprefix.data() : "(null class)", name ? name : "", sig ? sig : "", res, lumen_trace_where(lra));
++}
++#endif
++
+ template<bool isStatic, bool ReturnNull, bool AllowNative, bool trace>
+ jmethodID jnivm::GetMethodID(JNIEnv *env, jclass cl, const char *str0, const char *str1) {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++    LUMEN_ENTRY;
++    const void* lra = LumenEntry::peek(__builtin_return_address(0));
++#endif
+     std::shared_ptr<Method> next;
+     std::string sname = str0 ? str0 : "";
+     std::string ssig = str1 ? str1 : "";
+@@ -46,6 +71,9 @@ jmethodID jnivm::GetMethodID(JNIEnv *env, jclass cl, const char *str0, const cha
+                 if(i) {
+                     auto id = GetMethodID<isStatic, true, AllowNative, false>(env, (jclass)i.get(), str0, str1);
+                     if(id) {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++                        if(trace) lumenTraceMid(isStatic, AllowNative, cur.get(), str0, str1, (std::string("found in base ") + i->nativeprefix + " [" + lumenKind((Method*)id) + "]").data(), lra);
++#endif
+                         return id;
+                     }
+                 }
+@@ -56,6 +84,9 @@ jmethodID jnivm::GetMethodID(JNIEnv *env, jclass cl, const char *str0, const cha
+             if(trace) {
+                 LOG("JNIVM", "Unresolved symbol, Class=`%s`, %sMethod=`%s`, Signature=`%s`", cur ? cur->nativeprefix.data() : nullptr, AllowNative ? "Native" : isStatic ? "Static" : "", str0, str1);
+             }
++#endif
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++            if(trace) lumenTraceMid(isStatic, AllowNative, cur.get(), str0, str1, "NULL (not found)", lra);
+ #endif
+             return nullptr;
+         }
+@@ -74,10 +105,16 @@ jmethodID jnivm::GetMethodID(JNIEnv *env, jclass cl, const char *str0, const cha
+ #endif
+ #ifdef JNI_TRACE
+         LOG("JNIVM", "Constructed Unresolved symbol, Class=`%s`, %sMethod=`%s`, Signature=`%s`", cur ? cur->nativeprefix.data() : nullptr, AllowNative ? "Native" : isStatic ? "Static" : "", str0, str1);
++#endif
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++        if(trace) lumenTraceMid(isStatic, AllowNative, cur.get(), str0, str1, "NOT FOUND, stub id created", lra);
+ #endif
+     } else {
+ #ifdef JNI_TRACE
+         LOG("JNIVM", "Found symbol, Class=`%s`, %sMethod=`%s`, Signature=`%s`", cur ? cur->nativeprefix.data() : nullptr, AllowNative ? "Native" : isStatic ? "Static" : "", str0, str1);
++#endif
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++        if(trace) lumenTraceMid(isStatic, AllowNative, cur.get(), str0, str1, AllowNative ? "found [registered native]" : (std::string("found [") + lumenKind(next.get()) + "]").data(), lra);
+ #endif
+     }
+     return (jmethodID)next.get();
+@@ -189,6 +226,9 @@ static Method* findVirtualOverload(jnivm::ENV *env, Class*cl, Method*mid) {
+ }
+ 
+ template<class T> T jnivm::MDispatchBase2<T>::CallMethod(JNIEnv *env, jobject obj, jmethodID id, jvalue *param) {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++    const void* lra = LumenEntry::take(__builtin_return_address(0));
++#endif
+     auto mid = ((Method *)id);
+ #ifdef JNI_DEBUG
+     if(!obj)
+@@ -201,6 +241,9 @@ template<class T> T jnivm::MDispatchBase2<T>::CallMethod(JNIEnv *env, jobject ob
+         mid = findVirtualOverload(ENV::FromJNIEnv(env), cl.get(), mid);
+ #ifdef JNI_TRACE
+         LOG("JNIVM", "Call Member Function Class=`%s` Method=`%s` Signature=`%s`", cl ? cl->nativeprefix.data() : "???", mid->name.data(), mid->signature.data());
++#endif
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++        lumenTraceCall("Call", env, cl.get(), mid, param, lra);
+ #endif
+         try {
+             return static_cast<jnivm::impl::MethodHandleBase<T>*>(mid->nativehandle.get())->InstanceInvoke(ENV::FromJNIEnv(env), obj, param, jnivm::impl::MethodHandleBase<T>{});
+@@ -217,12 +260,18 @@ template<class T> T jnivm::MDispatchBase2<T>::CallMethod(JNIEnv *env, jobject ob
+ #ifdef JNI_TRACE
+         auto cl = JNITypes<std::shared_ptr<Class>>::JNICast(ENV::FromJNIEnv(env), env->GetObjectClass(obj));
+         LOG("JNIVM", "Call Unknown Member Function Class=`%s` Method=`%s` Signature=`%s`", cl ? cl->nativeprefix.data() : "???", mid ? mid->name.data() : "???", mid ? mid->signature.data() : "???");
++#endif
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++        lumenTraceCall("Call", env, JNITypes<std::shared_ptr<Class>>::JNICast(ENV::FromJNIEnv(env), env->GetObjectClass(obj)).get(), mid, param, lra);
+ #endif
+         return defaultVal<T>(ENV::FromJNIEnv(env), mid ? mid->signature : "");
+     }
+ };
+ 
+ template<class T, class... Y> T jnivm::MDispatchBase<T, Y...>::CallMethod(JNIEnv *env, Y ...p, jmethodID id, va_list param) {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++    LUMEN_ENTRY;
++#endif
+     if(id) {
+         return MDispatch<T, Y...>::CallMethod(env, p..., id, JValuesfromValist(param, ((Method *)id)->signature.data()).data());
+     } else {
+@@ -234,6 +283,9 @@ template<class T, class... Y> T jnivm::MDispatchBase<T, Y...>::CallMethod(JNIEnv
+ };
+ 
+ template<class T, class... Y> T jnivm::MDispatch<T, Y...>::CallMethod(JNIEnv *env, Y ...p, jmethodID id, ...) {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++    LUMEN_ENTRY;
++#endif
+     va_list l;
+     va_start(l, id);
+     T ret = MDispatch<T, Y...>::CallMethod(env, p..., id, l);
+@@ -242,6 +294,9 @@ template<class T, class... Y> T jnivm::MDispatch<T, Y...>::CallMethod(JNIEnv *en
+ };
+ 
+ template<class... Y> void jnivm::MDispatch<void, Y...>::CallMethod(JNIEnv *env, Y ...p, jmethodID id, ...) {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++    LUMEN_ENTRY;
++#endif
+     va_list l;
+     va_start(l, id);
+     MDispatch<void, Y...>::CallMethod(env, p..., id, l);
+@@ -249,6 +304,9 @@ template<class... Y> void jnivm::MDispatch<void, Y...>::CallMethod(JNIEnv *env,
+ };
+ 
+ template<class T> T jnivm::MDispatchBase2<T>::CallMethod(JNIEnv *env, jobject obj, jclass cl, jmethodID id, jvalue *param) {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++    const void* lra = LumenEntry::take(__builtin_return_address(0));
++#endif
+     auto mid = ((Method *)id);
+ #ifdef JNI_DEBUG
+     if(!obj)
+@@ -264,6 +322,9 @@ template<class T> T jnivm::MDispatchBase2<T>::CallMethod(JNIEnv *env, jobject ob
+         LOG("JNIVM", "Call NonVirtual Member Function Class=`%s` Method=`%s` Signature=`%s`", clz ? clz->nativeprefix.data() : "???", mid->name.data(), mid ? mid->signature.data() : "???");
+ #endif
+         mid = findNonVirtualOverload(clz.get(), mid);
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++        lumenTraceCall("CallNonvirtual", env, clz.get(), mid, param, lra);
++#endif
+         try {
+             return static_cast<jnivm::impl::MethodHandleBase<T>*>(mid->nativehandle.get())->NonVirtualInstanceInvoke(ENV::FromJNIEnv(env), obj, param, jnivm::impl::MethodHandleBase<T>{});
+         } catch (...) {
+@@ -279,14 +340,23 @@ template<class T> T jnivm::MDispatchBase2<T>::CallMethod(JNIEnv *env, jobject ob
+ #ifdef JNI_TRACE
+         auto clz = JNITypes<std::shared_ptr<Class>>::JNICast(ENV::FromJNIEnv(env), cl);
+         LOG("JNIVM", "Call Unknown NonVirtual Member Function Class=`%s` Method=`%s` Signature=`%s`", clz ? clz->nativeprefix.data() : "???", mid ? mid->name.data() : "???", mid ? mid->signature.data() : "???");
++#endif
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++        lumenTraceCall("CallNonvirtual", env, JNITypes<std::shared_ptr<Class>>::JNICast(ENV::FromJNIEnv(env), cl).get(), mid, param, lra);
+ #endif
+         return defaultVal<T>(ENV::FromJNIEnv(env), mid ? mid->signature : "");
+     }
+ };
+ 
+ template<class T> T jnivm::MDispatchBase2<T>::CallMethod(JNIEnv *env, jclass _cl, jmethodID id, jvalue *param) {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++    const void* lra = LumenEntry::take(__builtin_return_address(0));
++#endif
+     auto cl = JNITypes<std::shared_ptr<Class>>::JNICast(ENV::FromJNIEnv(env), _cl);
+     auto mid = ((Method *)id);
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++    lumenTraceCall(mid && mid->name == "<init>" ? "NewObject" : "CallStatic", env, cl.get(), mid, param, lra);
++#endif
+ #ifdef JNI_DEBUG
+     if(!cl)
+         LOG("JNIVM", "CallMethod class is null");
+diff --git a/src/jnivm/vm.cpp b/src/jnivm/vm.cpp
+index b27b9d2..fd86ab4 100644
+--- a/src/jnivm/vm.cpp
++++ b/src/jnivm/vm.cpp
+@@ -27,6 +27,17 @@ jclass DefineClass(JNIEnv *, const char *, jobject, const jbyte *, jsize) {
+ 
+ template<bool returnZero=false>
+ jclass FindClass(JNIEnv *env, const char *name) {
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE
++	const void* lra = LumenEntry::peek(__builtin_return_address(0));
++	jclass r;
++	{
++		std::lock_guard<std::mutex> lock(ENV::FromJNIEnv(env)->GetVM()->mtx);
++		r = InternalFindClass(env, name, returnZero, true);
++	}
++	auto c = JNITypes<std::shared_ptr<Class>>::JNICast(ENV::FromJNIEnv(env), r);
++	lumen_trace("JNI FindClass %s -> %s methods=%zu fields=%zu caller=%s", name, c ? "ok" : "NULL", c ? c->methods.size() : (size_t)0, c ? c->fields.size() : (size_t)0, lumen_trace_where(lra));
++	return r;
++#endif
+ 	auto&& nenv = *ENV::FromJNIEnv(env);
+ 	std::lock_guard<std::mutex> lock(nenv.GetVM()->mtx);
+ 	return InternalFindClass(env, name, returnZero, true);
+@@ -255,6 +266,11 @@ jboolean IsInstanceOf(JNIEnv *env, jobject jo, jclass cl) {
+ 
+ jint RegisterNatives(JNIEnv *env, jclass c, const JNINativeMethod *method, jint i) {
+ 	auto&& clazz = JNITypes<std::shared_ptr<jnivm::Class>>::JNICast(ENV::FromJNIEnv(env), c);
++#ifdef LUMEN_JNI_TRACE // LUMEN_JNI_TRACE: before clazz->mtx is taken
++	for(jint k = 0; k < i; k++) {
++		lumen_trace("JNI RegisterNatives %s.%s %s fn=%s caller=%s", clazz ? clazz->nativeprefix.data() : "(null class)", method[k].name, method[k].signature, lumen_trace_where(method[k].fnPtr), lumen_trace_where(__builtin_return_address(0)));
++	}
++#endif
+ 	if(!clazz) {
+ 		LOG("JNIVM", "RegisterNatives failed, class is nullptr");
+ 	} else {
