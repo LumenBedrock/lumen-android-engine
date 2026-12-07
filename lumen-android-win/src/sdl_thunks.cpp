@@ -86,6 +86,7 @@ static const struct { const char* name; void* fn; } k_sdl[] = {
     {"SDL_WarpMouseInWindow", SYSV(SDL_WarpMouseInWindow)},
     {"SDL_GetWindowFlags", SYSV(SDL_GetWindowFlags)},
     {"SDL_IsMainThread", SYSV(SDL_IsMainThread)},
+    {"SDL_FlushEvent", SYSV(SDL_FlushEvent)},
     {"SDL_GetKeyFromScancode", SYSV(SDL_GetKeyFromScancode)},
     {"SDL_OpenURL", SYSV(SDL_OpenURL)},
     {"SDL_GL_SetSwapInterval", SYSV(SDL_GL_SetSwapInterval)},
