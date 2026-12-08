@@ -266,6 +266,17 @@ int main(int argc, char** argv) {
     GetModuleFileNameA(nullptr, exe, MAX_PATH);
     g_exe_dir = slashes(std::string(exe).substr(0, std::string(exe).find_last_of("\\/")));
     lumen_log_open(g_exe_dir + "lumen-android.log");
+    // The Android x86_64 ABI (game and NDK-built core) needs SSSE3, SSE4.1, SSE4.2 and POPCNT; without them the first
+    // such instruction kills the process with 0xC000001D (tester 2026-12-08: popcnt in liblumen-core.so's constructors).
+    __builtin_cpu_init();
+    if (!__builtin_cpu_supports("ssse3") || !__builtin_cpu_supports("sse4.1") || !__builtin_cpu_supports("sse4.2") ||
+        !__builtin_cpu_supports("popcnt")) {
+        lumen_log("CPU lacks SSSE3/SSE4.1/SSE4.2/POPCNT, which the Android game needs; not starting");
+        MessageBoxA(nullptr, "This processor is too old for the Android version of Minecraft (it needs SSE4.2 and POPCNT).\n\n"
+                             "Try the Windows game type in the Lumen launcher instead.",
+                    "Lumen", MB_OK | MB_ICONWARNING);
+        return 3;
+    }
     for (int i = 1; i + 1 < argc; i += 2) {
         std::string a = argv[i];
         if (a == "--game-dir" || a == "-dg") g_game_dir = slashes(argv[i + 1]);
