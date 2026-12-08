@@ -275,7 +275,7 @@ int main(int argc, char** argv) {
         MessageBoxA(nullptr, "This processor is too old for the Android version of Minecraft (it needs SSE4.2 and POPCNT).\n\n"
                              "Try the Windows game type in the Lumen launcher instead.",
                     "Lumen", MB_OK | MB_ICONWARNING);
-        return 3;
+        return 52; // the launcher shows the same text for 52 (3 is already its Google sign-in code)
     }
     for (int i = 1; i + 1 < argc; i += 2) {
         std::string a = argv[i];
