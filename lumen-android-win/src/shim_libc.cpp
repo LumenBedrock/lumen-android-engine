@@ -594,6 +594,7 @@ static GAPI int64_t g_read_chk(int fd, void* b, size_t n, size_t) { return g_rea
 static GAPI int64_t g_write(int fd, const void* b, size_t n) { if (net_is_socket(fd)) return net_rw(fd, (void*)b, n, true); int r = _write(fd, b, (unsigned)std::min<size_t>(n, 1u << 30)); return r < 0 ? fail_host() : r; }
 static GAPI int64_t g_lseek(int fd, int64_t o, int w) { int64_t r = _lseeki64(fd, o, w); return r < 0 ? fail_host() : r; }
 static GAPI int64_t g_pread(int fd, void* b, size_t n, int64_t off) { int64_t cur = _telli64(fd); _lseeki64(fd, off, SEEK_SET); int64_t r = g_read(fd, b, n); _lseeki64(fd, cur, SEEK_SET); return r; }
+static GAPI int64_t g_pread_chk(int fd, void* b, size_t n, int64_t off, size_t) { return g_pread(fd, b, n, off); }
 static GAPI int64_t g_pwrite(int fd, const void* b, size_t n, int64_t off) { int64_t cur = _telli64(fd); _lseeki64(fd, off, SEEK_SET); int64_t r = g_write(fd, b, n); _lseeki64(fd, cur, SEEK_SET); return r; }
 static GAPI int g_dup(int fd) { int r = _dup(fd); if (r >= 0) net_dup(fd, r); return r < 0 ? fail_host() : r; }
 static GAPI int g_dup2(int a, int b) { if (a == b) return b; net_close(b); if (_dup2(a, b)) return fail_host(); net_dup(a, b); return b; }
@@ -914,7 +915,7 @@ void shim_libc_symbols(SymbolMap& m) {
     // fds and files
     R(open, g_open); R(open64, g_open); R(__open_2, g_open_2); R(openat, g_openat); R(__openat_2, g_openat); R(close, g_close);
     R(read, g_read); R(__read_chk, g_read_chk); R(write, g_write); R(lseek, g_lseek); R(lseek64, g_lseek); R(pread, g_pread);
-    R(pread64, g_pread); R(pwrite, g_pwrite); R(pwrite64, g_pwrite); R(dup, g_dup); R(dup2, g_dup2); R(pipe, g_pipe); R(isatty, g_isatty);
+    R(pread64, g_pread); R(__pread_chk, g_pread_chk); R(__pread64_chk, g_pread_chk); R(environ, __p__environ()); R(pwrite, g_pwrite); R(pwrite64, g_pwrite); R(dup, g_dup); R(dup2, g_dup2); R(pipe, g_pipe); R(isatty, g_isatty);
     R(fsync, g_fsync); R(fdatasync, g_fsync); R(ftruncate, g_ftruncate); R(ftruncate64, g_ftruncate); R(fcntl, g_fcntl);
     R(flock, g_zero_ret);
     R(stat, g_stat_fn); R(stat64, g_stat_fn); R(lstat, g_stat_fn); R(lstat64, g_stat_fn); R(fstat, g_fstat); R(fstat64, g_fstat);

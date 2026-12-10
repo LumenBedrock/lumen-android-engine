@@ -310,6 +310,15 @@ static int coreMain(int argc, char* argv[]) {
     linker::load_library("libOpenSLES.so", {});
     linker::load_library("libGLESv1_CM.so", {});
     linker::load_library("libstdc++.so", {});
+    // 1.26.70+: the game links libMallocRedirect.so; like upstream main.cpp, replace it with the host allocator
+    {
+        void* libc = linker::dlopen("libc.so", 0);
+        std::unordered_map<std::string, void*> syms;
+        for(const char* s : {"malloc_usable_size", "malloc", "free", "realloc", "calloc", "memalign", "posix_memalign", "strdup"})
+            syms[s] = linker::dlsym(libc, s);
+        linker::load_library("libMallocRedirect.so", syms);
+        linker::dlclose(libc);
+    }
 
     try {
         PathHelper::findGameFile(std::string("lib/") + MinecraftUtils::getLibraryAbi() + "/libminecraftpe.so");

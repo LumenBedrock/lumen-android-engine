@@ -11,8 +11,9 @@ Changed by Lumen, December 2026.
   Latin-1 letters) is passed to the game as the US key at the same place, so hotkeys bound on a US layout work on
   other layouts. Text input is unchanged.
 
-## libc-shim (`patches/libc-shim.patch`)
-- `pthreads.cpp`: adds `pthread_sigmask` (no-op) and `ldiv`, which current game versions import.
+## libc-shim
+- No patch since the upstream 26.70 update (libc-shim 72cb73d): upstream now exports `pthread_sigmask` and `ldiv`
+  itself. Only its headers and `ctype_data.cpp` are built; the Windows libc lives in `lumen-android-win/src`.
 
 ## libjnivm (`patches/libjnivm.patch`)
 - Optional JNI call tracing for debugging (compiled only with `LUMEN_JNI_TRACE`): logs which Java methods the game
@@ -45,6 +46,6 @@ Changed by Lumen, December 2026.
   called with the SysV ABI; optional linker tracing.
 
 ## Not modified
-android-support-headers, arg-parser, axml-parser, base64, file-picker, file-util, logger, mcpelauncher-apkinfo,
+libc-shim (see above), android-support-headers, arg-parser, axml-parser, base64, file-picker, file-util, logger, mcpelauncher-apkinfo,
 mcpelauncher-common, minecraft-imported-symbols, properties-parser, mcpelauncher-linux-bin (we use its
 `lib/x86_64/libsqliteX.so`, SQLite 3.50.4), mcpelauncher-linker/core.

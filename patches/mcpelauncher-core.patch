@@ -1,8 +1,8 @@
 diff --git a/src/minecraft_utils.cpp b/src/minecraft_utils.cpp
-index d7f2360..c1b048f 100644
+index 0fe40e7..8888ac4 100644
 --- a/src/minecraft_utils.cpp
 +++ b/src/minecraft_utils.cpp
-@@ -29,6 +29,10 @@
+@@ -30,6 +30,10 @@
  #include <errno.h>
  #include <EnvPathUtil.h>
  #include <jnivm.h>
@@ -13,7 +13,7 @@ index d7f2360..c1b048f 100644
  
  void MinecraftUtils::workaroundLocaleBug() {
      setenv("LC_ALL", "C", 1);  // HACK: Force set locale to one recognized by MCPE so that the outdated C++ standard library MCPE uses doesn't fail to find one
-@@ -128,6 +132,34 @@ struct GoogleCredentials {
+@@ -129,6 +133,34 @@ struct GoogleCredentials {
      const char* token;
  };
  
@@ -48,7 +48,7 @@ index d7f2360..c1b048f 100644
  static std::string getUiExecutablePath() {
      std::string path;
  #ifndef MCPELAUNCHER_UI_PATH
-@@ -142,6 +174,16 @@ static std::string getUiExecutablePath() {
+@@ -143,6 +175,16 @@ static std::string getUiExecutablePath() {
  
  static void requestGoogleCredentials(void (*onsuccess)(GoogleCredentials creds), void (*onfailure)(const char* error)) {
      const void* caller_addr = __builtin_return_address(0);
@@ -65,7 +65,7 @@ index d7f2360..c1b048f 100644
      Dl_info info;
      if(linker::dladdr(caller_addr, &info) != 0) {
          Log::info("Launcher", "Google credentials requested from %s", info.dli_fname);
-@@ -220,36 +262,43 @@ static void requestGoogleCredentials(void (*onsuccess)(GoogleCredentials creds),
+@@ -221,36 +263,43 @@ static void requestGoogleCredentials(void (*onsuccess)(GoogleCredentials creds),
              }
  
              status = WEXITSTATUS(status);
@@ -133,7 +133,7 @@ index d7f2360..c1b048f 100644
  template<bool isStatic, bool isGetter, bool isSetter, typename T> struct ModHandle;
  template<typename T> struct ModHandle<true, false, false, T> : public jnivm::MethodHandle {
  public:
-@@ -385,6 +434,20 @@ bool createModFunction(const std::shared_ptr<jnivm::Method>& method, const char
+@@ -386,6 +435,20 @@ bool createModFunction(const std::shared_ptr<jnivm::Method>& method, const char
      return true;
  }
  
@@ -154,7 +154,7 @@ index d7f2360..c1b048f 100644
  std::unordered_map<std::string, void*> MinecraftUtils::getApi() {
      std::unordered_map<std::string, void*> syms;
      // Deprecated use android liblog
-@@ -446,9 +509,15 @@ std::unordered_map<std::string, void*> MinecraftUtils::getApi() {
+@@ -447,9 +510,15 @@ std::unordered_map<std::string, void*> MinecraftUtils::getApi() {
          return memcpy(address, data, size);
      };
  #endif
@@ -170,7 +170,7 @@ index d7f2360..c1b048f 100644
      syms["mcpelauncher_relocate"] = (void*)+[](void* handle, const char* name, void* hook) {
          linker::relocate(handle, {{name, hook}});
      };
-@@ -541,6 +610,109 @@ std::unordered_map<std::string, void*> MinecraftUtils::getApi() {
+@@ -542,6 +611,109 @@ std::unordered_map<std::string, void*> MinecraftUtils::getApi() {
          return false;
      };
  

@@ -215,6 +215,34 @@ static GAPI int64_t g_recvmsg(int fd, g_msghdr* m, int flags) {
     m->controllen = 0; // shortcut: no ancillary data (timestamps, ECN, pktinfo); use WSARecvMsg when a caller needs it
     return got;
 }
+// 1.26.70+: sendmmsg/recvmmsg, one datagram per call like upstream libc-shim
+struct g_mmsghdr { g_msghdr hdr; unsigned len; };
+static_assert(sizeof(g_mmsghdr) == 64, "bionic x86_64 mmsghdr");
+static GAPI int g_sendmmsg(int fd, g_mmsghdr* v, unsigned n, int flags) {
+    SOCK(fd);
+    for (unsigned i = 0; i < n; i++) {
+        g_msghdr* m = &v[i].hdr;
+        if (would_block(s, fd, flags, true)) return i ? (int)i : fail(11);
+        std::vector<WSABUF> bufs(m->iovlen);
+        for (size_t j = 0; j < m->iovlen; j++) bufs[j] = {(ULONG)m->iov[j].len, (char*)m->iov[j].base};
+        sockaddr_storage ss;
+        DWORD sent = 0;
+        if (WSASendTo(s, bufs.data(), (DWORD)bufs.size(), &sent, win_flags(flags), m->name ? to_host(m->name, m->namelen, ss) : nullptr,
+                      m->name ? (int)m->namelen : 0, nullptr, nullptr))
+            return i ? (int)i : fail_wsa();
+        v[i].len = sent;
+    }
+    return (int)n;
+}
+// shortcut: after the first datagram only what is already queued is read, the timeout is ignored; fine for the game's polling reads
+static GAPI int g_recvmmsg(int fd, g_mmsghdr* v, unsigned n, int flags, const void*) {
+    for (unsigned i = 0; i < n; i++) {
+        int64_t r = g_recvmsg(fd, &v[i].hdr, i ? flags | 0x40 : flags);   // MSG_DONTWAIT after the first
+        if (r < 0) return i ? (int)i : -1;
+        v[i].len = (unsigned)r;
+    }
+    return (int)n;
+}
 static GAPI g_cmsghdr* g_cmsg_nxthdr(g_msghdr* m, g_cmsghdr* c) {
     auto next = (g_cmsghdr*)((char*)c + ((c->len + 7) & ~(size_t)7));
     return (size_t)((char*)(next + 1) - (char*)m->control) > m->controllen ? nullptr : next;
@@ -682,7 +710,7 @@ void shim_net_symbols(SymbolMap& m) {
     R(getaddrinfo, getaddrinfo); R(getifaddrs, getifaddrs);
 #undef R
 #define R(n, f) m[#n] = (void*)(f)
-    R(__cmsg_nxthdr, g_cmsg_nxthdr);
+    R(__cmsg_nxthdr, g_cmsg_nxthdr); R(sendmmsg, g_sendmmsg); R(recvmmsg, g_recvmmsg);
     R(__FD_SET_chk, g_fd_set_chk); R(__FD_CLR_chk, g_fd_clr_chk); R(__FD_ISSET_chk, g_fd_isset_chk);
     R(freeaddrinfo, g_freeaddrinfo); R(gai_strerror, g_gai_strerror); R(getnameinfo, g_getnameinfo);
     R(gethostbyname, g_gethostbyname); R(inet_ntop, g_inet_ntop); R(inet_pton, g_inet_pton); R(inet_ntoa, g_inet_ntoa);

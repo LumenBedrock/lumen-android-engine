@@ -100,30 +100,47 @@ size_t patch_code_range(uint8_t* start, size_t len) {
 }
 
 // ---- raw `syscall` (0f 05) sites from per-version offset tables -> ud2, trapped in the VEH ----
-// 1.26.62.1: Breakpad in libminecraftpe.so (file offset == vaddr in its text segment) + pairip stub
+// Breakpad in libminecraftpe.so (file offset == vaddr in its text segment) + pairip stub, one table per game version.
+// Made with: objdump -d --no-show-raw-insn libminecraftpe.so | grep -E '^\s*[0-9a-f]+:\s+syscall\s*$'
 static const uint32_t kMcpeSyscalls_1_26_62_1[] = {
 #include "syscall_sites_mcpe_1_26_62_1.inc"
 };
+static const uint32_t kMcpeSyscalls_1_26_70_3[] = {
+#include "syscall_sites_mcpe_1_26_70_3.inc"
+};
 static const uint32_t kPairipSyscalls_1_26_62_1[] = {0x17182};
+static const uint32_t kPairipSyscalls_1_26_70_3[] = {0x176a2};
+struct SyscallTable { const char* lib; const char* version; const uint32_t* offs; size_t count; };
+#define TABLE(lib, v, t) {lib, v, t, sizeof(t) / 4}
+static const SyscallTable kSyscallTables[] = {
+    TABLE("libminecraftpe.so", "1.26.62.1", kMcpeSyscalls_1_26_62_1), TABLE("libminecraftpe.so", "1.26.70.3", kMcpeSyscalls_1_26_70_3),
+    TABLE("libpairipcore.so", "1.26.62.1", kPairipSyscalls_1_26_62_1), TABLE("libpairipcore.so", "1.26.70.3", kPairipSyscalls_1_26_70_3)};
+#undef TABLE
 
 struct SyscallSite { uintptr_t addr; bool patched; };
 static std::vector<SyscallSite> g_sys_sites;
 static std::mutex g_sys_mx;
 
-static size_t patch_syscall_table(const char* name, uintptr_t load_bias, const uint32_t* offs, size_t count, size_t* mismatch) {
+// a site is 0f 05, or 0f 0b once patched (the rescan after DT_INIT)
+static bool table_matches(uintptr_t load_bias, const SyscallTable& t) {
+    for (size_t i = 0; i < t.count; i++) {
+        const uint8_t* p = (const uint8_t*)(load_bias + t.offs[i]);
+        if (!(p[0] == 0x0f && (p[1] == 0x05 || p[1] == 0x0b))) return false;
+    }
+    return true;
+}
+
+static size_t patch_syscall_table(uintptr_t load_bias, const SyscallTable& t) {
     size_t n = 0;
     std::lock_guard<std::mutex> lk(g_sys_mx);
-    for (size_t i = 0; i < count; i++) {
-        uint8_t* p = (uint8_t*)(load_bias + offs[i]);
+    for (size_t i = 0; i < t.count; i++) {
+        uint8_t* p = (uint8_t*)(load_bias + t.offs[i]);
         if (p[0] == 0x0f && p[1] == 0x05) {
             p[1] = 0x0b;
             g_sys_sites.push_back({(uintptr_t)p, true});
             n++;
-        } else if (!(p[0] == 0x0f && p[1] == 0x0b)) {
-            (*mismatch)++;
         }
     }
-    (void)name;
     return n;
 }
 
@@ -139,17 +156,17 @@ static void patch_syscalls_for(const char* name, uintptr_t load_bias, bool after
     base = base ? base + 1 : name;
     const char* b2 = strrchr(base, '\\');
     base = b2 ? b2 + 1 : base;
-    size_t mismatch = 0, n = 0, total = 0;
-    if (!strcmp(base, "libminecraftpe.so")) {
-        total = sizeof(kMcpeSyscalls_1_26_62_1) / 4;
-        n = patch_syscall_table(base, load_bias, kMcpeSyscalls_1_26_62_1, total, &mismatch);
-    } else if (!strcmp(base, "libpairipcore.so")) {
-        total = 1;
-        n = patch_syscall_table(base, load_bias, kPairipSyscalls_1_26_62_1, total, &mismatch);
-    } else {
+    bool known = false;
+    for (auto& t : kSyscallTables) {
+        if (strcmp(base, t.lib)) continue;
+        known = true;
+        // only a table whose every site is a syscall: a wrong version's offsets would hit random code
+        if (!table_matches(load_bias, t)) continue;
+        size_t n = patch_syscall_table(load_bias, t);
+        lumen_log("%s: syscall sites (%s table) patched %zu of %zu%s", base, t.version, n, t.count, after_init ? " [after DT_INIT]" : "");
         return;
     }
-    lumen_log("%s: syscall sites patched %zu of %zu (%zu not matching 0f 05)%s", base, n, total, mismatch, after_init ? " [after DT_INIT]" : "");
+    if (known) lumen_log("%s: no syscall site table matches this build, raw syscalls not trapped", base);
 }
 
 static void flush_missing(const char* lib);
