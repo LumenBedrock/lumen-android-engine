@@ -1,5 +1,7 @@
 // Windows runtime for guest code: stage log, canary (fs:0x28) rewrite, raw-syscall traps,
 // missing-symbol stubs, crash line. Linker events arrive via lumen_win_linker_event().
+#include <atomic>
+#include <thread>
 #include "common.h"
 #include <windows.h>
 #include <tlhelp32.h>
@@ -393,3 +395,45 @@ void runtime_init() {
 }
 
 std::string lumen_describe(const void* addr) { return describe(addr); }
+// Stall sampler (host_api.cpp): where the render thread is while one frame takes far too long. Same suspend-copy-resume
+// as dump_threads, one thread, the first return addresses only.
+static void sample_thread(HANDLE h, double stalledMs) {
+    static std::vector<uint64_t> copy(8192);
+    CONTEXT c{};
+    c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+    size_t n = 0;
+    if (SuspendThread(h) == (DWORD)-1) return;
+    MEMORY_BASIC_INFORMATION m;
+    if (GetThreadContext(h, &c) && VirtualQuery((void*)c.Rsp, &m, sizeof m) && m.State == MEM_COMMIT) {
+        n = std::min<size_t>(((uintptr_t)m.BaseAddress + m.RegionSize - c.Rsp) / 8, copy.size());
+        memcpy(copy.data(), (void*)c.Rsp, n * 8);
+    }
+    ResumeThread(h);
+    lumen_log("stall: frame running %.0f ms, render thread at %s", stalledMs, describe((void*)c.Rip).c_str());
+    for (size_t i = 0, shown = 0; i < n && shown < 10; i++)
+        if (after_call(copy[i])) lumen_log("  stall #%zu %s", shown++, describe((void*)copy[i]).c_str());
+}
+
+
+void lumen_stall_watch_start(std::atomic<uint64_t>* lastSwap) { // called on the render thread
+    HANDLE self = nullptr;
+    if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &self,
+                         THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION, FALSE, 0))
+        return;
+    std::thread([self, lastSwap] {
+        LARGE_INTEGER f, now;
+        QueryPerformanceFrequency(&f);
+        uint64_t sampledFor = 0;
+        for (int samples = 0; samples < 40;) {
+            Sleep(50);
+            const uint64_t last = lastSwap->load(std::memory_order_relaxed);
+            QueryPerformanceCounter(&now);
+            const double ms = ((uint64_t)now.QuadPart - last) * 1000.0 / f.QuadPart;
+            if (last && last != sampledFor && ms > 300) {
+                sampledFor = last;
+                samples++;
+                sample_thread(self, ms);
+            }
+        }
+    }).detach();
+}

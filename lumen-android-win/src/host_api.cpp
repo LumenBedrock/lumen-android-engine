@@ -1,5 +1,6 @@
 // The host side of lumen_host_api.h: linker extras, hooks, the SDL3 game window (game-window's own
 // SDL3 backend, GLES through ANGLE) and GL entry points, all as SysV functions for the guest core.
+#include <atomic>
 #include "common.h"
 #include "../include/lumen_host_api.h"
 #include <cstdarg>
@@ -144,10 +145,17 @@ static void pacing_tick() {
         n = spikes = 0;
     }
 }
+// Stall sampler for "lag spikes while walking" (test 23: 1-1.7 s frames in world): a watcher thread samples the render
+// thread once per stall when a frame runs over 300 ms (at most 40 samples a session), so the log says where it hangs
+// (ANGLE shader compile, the game, liblumen...). Costs the render thread one atomic store per frame.
+void lumen_stall_watch_start(std::atomic<uint64_t>* lastSwap); // win_runtime.cpp
+static std::atomic<uint64_t> g_lastSwap{0}; // SDL's performance counter (QueryPerformanceCounter on Windows)
 static GAPI void h_swap() {
     static long frames;
     ++frames;
     pacing_tick();
+    g_lastSwap.store(SDL_GetPerformanceCounter(), std::memory_order_relaxed);
+    if (frames == 1) lumen_stall_watch_start(&g_lastSwap);
     if (frames == 1) {
         auto cur = (void* (*)())egl_fn("eglGetCurrentContext");
         auto glerr = (unsigned (*)())gl_get_proc_address("glGetError");
