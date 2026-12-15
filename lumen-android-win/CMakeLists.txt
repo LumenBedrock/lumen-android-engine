@@ -50,6 +50,16 @@ add_custom_command(TARGET lumen-android POST_BUILD
     /usr/x86_64-w64-mingw32/bin/libstdc++-6.dll /usr/x86_64-w64-mingw32/bin/libgcc_s_seh-1.dll
     /usr/x86_64-w64-mingw32/bin/libwinpthread-1.dll /usr/x86_64-w64-mingw32/bin/zlib1.dll /usr/x86_64-w64-mingw32/bin/libssp-0.dll ${CMAKE_CURRENT_SOURCE_DIR}/../mcpelauncher-linux-bin/lib/x86_64/libsqliteX.so
     ${CURL_ROOT}/bin/libcurl.dll ${CURL_ROOT}/bin/libssl-3-x64.dll ${CURL_ROOT}/bin/libcrypto-3-x64.dll ${CURL_ROOT}/bin/libnghttp2.dll ${RUNDIR})
+# BUILD-INFO.txt: the repo commit this run folder was built from, so a package can name its exact source
+# shortcut: read at configure time, so re-run cmake after a commit; "dirty" = uncommitted changes outside the submodules
+execute_process(COMMAND git -C ${CMAKE_CURRENT_SOURCE_DIR}/.. rev-parse HEAD OUTPUT_VARIABLE LUMEN_ENGINE_COMMIT OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+execute_process(COMMAND git -C ${CMAKE_CURRENT_SOURCE_DIR}/.. status --porcelain --untracked-files=no --ignore-submodules=all OUTPUT_VARIABLE LUMEN_ENGINE_DIRTY ERROR_QUIET)
+if(LUMEN_ENGINE_DIRTY)
+  set(LUMEN_ENGINE_DIRTY yes)
+else()
+  set(LUMEN_ENGINE_DIRTY no)
+endif()
+file(WRITE ${RUNDIR}/BUILD-INFO.txt "commit ${LUMEN_ENGINE_COMMIT}\ndirty ${LUMEN_ENGINE_DIRTY}\n")
 
 # stage 4: host side of lumen_host_api.h (guest core = build-guest-core/liblumen-core.so)
 set(E ${CMAKE_CURRENT_SOURCE_DIR}/..)
