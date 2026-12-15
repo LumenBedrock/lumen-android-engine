@@ -3,35 +3,81 @@
   "buildsystem": "cmake",
   "builddir": true,
   "build-options": {
-    "env": { "CC": "clang", "CXX": "clang++", "CFLAGS": "", "CXXFLAGS": "" },
+    "env": {
+      "CC": "clang",
+      "CXX": "clang++",
+      "CFLAGS": "",
+      "CXXFLAGS": ""
+    },
     "append-path": "/usr/lib/sdk/llvm21/bin",
     "prepend-ld-library-path": "/usr/lib/sdk/llvm21/lib"
   },
   "config-opts": [
     "-DCMAKE_INSTALL_PREFIX=/app/lib/lumen-engine",
-    "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_C_FLAGS=-DNDEBUG", "-DCMAKE_CXX_FLAGS=-DNDEBUG",
-    "-DGAMEWINDOW_SYSTEM=SDL3", "-DENABLE_DEV_PATHS=OFF", "-DJNI_USE_JNIVM=ON",
-    "-DBUILD_CLIENT=ON", "-DBUILD_UI=OFF", "-DBUILD_WEBVIEW=OFF", "-DUSE_OWN_CURL=OFF",
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DCMAKE_C_FLAGS=-DNDEBUG",
+    "-DCMAKE_CXX_FLAGS=-DNDEBUG",
+    "-DGAMEWINDOW_SYSTEM=SDL3",
+    "-DENABLE_DEV_PATHS=OFF",
+    "-DJNI_USE_JNIVM=ON",
+    "-DBUILD_CLIENT=ON",
+    "-DBUILD_UI=OFF",
+    "-DBUILD_WEBVIEW=OFF",
+    "-DUSE_OWN_CURL=OFF",
     "-DFETCHCONTENT_SOURCE_DIR_NLOHMANN_JSON_EXT=../nlohmann_json_ext",
     "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
   ],
   "sources": [
-    { "type": "git", "url": "https://github.com/minecraft-linux/mcpelauncher-manifest.git",
-      "commit": "d79e1368df09c1461e163ccaafa432c9c19a5f85", "disable-shallow-clone": true },
-    { "type": "patch", "path": "mouse-side-buttons.patch", "strip-components": 1, "dest": "mcpelauncher-client" },
-    { "type": "patch", "path": "keyboard-layout-chat.patch", "strip-components": 1, "dest": "game-window" },
-    { "type": "git", "url": "https://github.com/gabomdq/SDL_GameControllerDB",
-      "commit": "5a12daa568d19344f9b6e9286ef5929833b25c7c", "dest": "gamecontrollerdb" },
-    { "type": "file", "url": "https://github.com/nlohmann/json/releases/download/v3.7.3/include.zip",
+    {
+      "type": "git",
+      "url": "https://github.com/minecraft-linux/mcpelauncher-manifest.git",
+      "commit": "d79e1368df09c1461e163ccaafa432c9c19a5f85",
+      "disable-shallow-clone": true
+    },
+    {
+      "type": "patch",
+      "path": "mouse-side-buttons.patch",
+      "strip-components": 1,
+      "dest": "mcpelauncher-client"
+    },
+    {
+      "type": "patch",
+      "path": "keyboard-layout-chat.patch",
+      "strip-components": 1,
+      "dest": "game-window"
+    },
+    {
+      "type": "git",
+      "url": "https://github.com/gabomdq/SDL_GameControllerDB",
+      "commit": "5a12daa568d19344f9b6e9286ef5929833b25c7c",
+      "dest": "gamecontrollerdb"
+    },
+    {
+      "type": "file",
+      "url": "https://github.com/nlohmann/json/releases/download/v3.7.3/include.zip",
       "sha512": "8efd82a54472335e548d0d5c375b6f2781b4a0f2dbc5aa0acc3f504277ec455e0782046286cf08eb4864ac8bcaa1a9691af8d0259dd71a9e539cfc12e0478eb5",
-      "dest-filename": "nlohmann_json_ext.zip" },
-    { "type": "shell", "commands": ["mkdir nlohmann_json_ext", "(cd nlohmann_json_ext && unzip -q ../nlohmann_json_ext.zip)"] },
-    { "type": "file", "path": "COPYING" },
-    { "type": "file", "path": "BUILD-INFO.txt" }
+      "dest-filename": "nlohmann_json_ext.zip"
+    },
+    {
+      "type": "shell",
+      "commands": [
+        "mkdir nlohmann_json_ext",
+        "(cd nlohmann_json_ext && unzip -q ../nlohmann_json_ext.zip)"
+      ]
+    },
+    {
+      "type": "file",
+      "path": "COPYING"
+    },
+    {
+      "type": "file",
+      "path": "BUILD-INFO.txt"
+    }
   ],
   "post-install": [
     "install -Dm644 /run/build/lumen-engine/COPYING /app/lib/lumen-engine/COPYING",
     "install -Dm644 /run/build/lumen-engine/BUILD-INFO.txt /app/lib/lumen-engine/BUILD-INFO.txt",
+    "cd /run/build/lumen-engine && find . -maxdepth 2 \\( -iname 'LICENSE*' -o -iname 'COPYING*' -o -name NOTICE \\) -type f ! -path './COPYING' -print | while read -r f; do n=$(echo \"${f#./}\" | tr / -); install -Dm644 \"$f\" \"/app/lib/lumen-engine/licences/$n\"; done; for f in mcpelauncher-linker/bionic/linker/NOTICE mcpelauncher-linker/bionic/libc/NOTICE; do [ -f \"$f\" ] && install -Dm644 \"$f\" \"/app/lib/lumen-engine/licences/$(echo $f | tr / -)\" || true; done; printf 'nlohmann/json 3.7.3 (MIT): its licence is in the header (json.hpp) compiled into the engine.\\n' > /app/lib/lumen-engine/licences/README.txt",
     "{ printf 'The Lumen Android engine for Linux: mcpelauncher (minecraft-linux, GPL-3.0, COPYING) with Lumen patches,\\na separate program that Lumen Launcher only starts.\\n\\nSource: https://github.com/LumenBedrock/lumen-android-engine (linux/flatpak/)\\n'; cat /app/lib/lumen-engine/BUILD-INFO.txt; printf '\\nSHA-256:\\n'; cd /app/lib/lumen-engine && find . -type f ! -name SOURCE.txt ! -name COPYING ! -name BUILD-INFO.txt -print0 | sort -z | xargs -0 sha256sum; } > /app/lib/lumen-engine/SOURCE.txt"
   ]
 }
