@@ -1,0 +1,13 @@
+diff --git a/src/pthreads.cpp b/src/pthreads.cpp
+index eaf28fe..7d7cb3c 100644
+--- a/src/pthreads.cpp
++++ b/src/pthreads.cpp
+@@ -533,6 +533,8 @@ void shim::add_pthread_shimmed_symbols(std::vector<shimmed_symbol> &list) {
+         {"pthread_join", ::pthread_join},
+         {"pthread_detach", ::pthread_detach},
+         {"pthread_kill", ::pthread_kill},
++        {"pthread_sigmask", +[](int, const void*, void*) -> int { return 0; }},
++        {"ldiv", ::ldiv},
+         {"pthread_self", ::pthread_self},
+         {"pthread_atfork", ::pthread_atfork},
+         {"pthread_setschedparam", pthread_setschedparam},

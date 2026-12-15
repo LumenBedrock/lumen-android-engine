@@ -1,0 +1,5 @@
+# upstream commits the patches apply to
+manifest 91220f0f7ccfd460090d14056ab1bf12e82869b1 https://github.com/minecraft-linux/mcpelauncher-manifest (branch ng)
+game-window d073c2aace1521ae32d239ca4fc26b97e4b4a27e
+libc-shim 4ed0e447a38250435ec3c4fb596a53491465341c
+mcpelauncher-client 78904982c13d7bcec7af4b572b18cac83d930d31

@@ -1,0 +1,224 @@
+diff --git a/src/window_sdl3.cpp b/src/window_sdl3.cpp
+index 722ecb7..32e3de5 100644
+--- a/src/window_sdl3.cpp
++++ b/src/window_sdl3.cpp
+@@ -264,7 +264,14 @@ void SDL3GameWindow::pollEvents() {
+                 auto str = SDL_GetClipboardText();
+                 onPaste(str);
+             }
+-            onKeyboard(getKeyMinecraft(SDL_GetKeyFromScancode(ev.key.scancode, SDL_KMOD_NONE, false)), ev.type == SDL_EVENT_KEY_DOWN ? ev.key.repeat ? KeyAction::REPEAT : KeyAction::PRESS : KeyAction::RELEASE, translateMeta(mods));
++            KeyCode code;
++            code = getKeyMinecraft(SDL_GetKeyFromScancode(ev.key.scancode, SDL_KMOD_NONE, false));
++            if(ev.type == SDL_EVENT_KEY_DOWN && (unsigned int)code < std::size(pressedChars)) {
++                // A KeyCode already follows the layout, so it can't be turned back into a scancode: keep the character.
++                // Only these modifiers are in SDL's keymaps, any other falls back to US.
++                pressedChars[(unsigned int)code] = SDL_GetKeyFromScancode(ev.key.scancode, mods & (SDL_KMOD_SHIFT | SDL_KMOD_CAPS | SDL_KMOD_MODE), false);
++            }
++            onKeyboard(code, ev.type == SDL_EVENT_KEY_DOWN ? ev.key.repeat ? KeyAction::REPEAT : KeyAction::PRESS : KeyAction::RELEASE, translateMeta(mods));
+             break;
+         case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+         case SDL_EVENT_GAMEPAD_BUTTON_UP:
+@@ -557,187 +564,10 @@ KeyCode SDL3GameWindow::getKeyMinecraft(int keyCode) {
+     return KeyCode::UNKNOWN;
+ }
+ 
+-int SDL3GameWindow::getKeyFromKeyCode(KeyCode code, int metaState) {
+-    SDL_Scancode scancode = SDL_SCANCODE_UNKNOWN;
+-    if(code >= KeyCode::NUM_1 && code <= KeyCode::NUM_9)
+-        scancode = (SDL_Scancode)((int)code - (int)KeyCode::NUM_1 + SDL_SCANCODE_1);
+-    else if(code >= KeyCode::NUMPAD_1 && code <= KeyCode::NUMPAD_9)
+-        scancode = (SDL_Scancode)((int)code - (int)KeyCode::NUMPAD_1 + SDL_SCANCODE_KP_1);
+-    else if(code >= KeyCode::A && code <= KeyCode::Z)
+-        scancode = (SDL_Scancode)((int)code - (int)KeyCode::A + SDL_SCANCODE_A);
+-    else if(code >= KeyCode::FN1 && code <= KeyCode::FN12)
+-        scancode = (SDL_Scancode)((int)code - (int)KeyCode::FN1 + SDL_SCANCODE_F1);
+-    else {
+-        switch(code) {
+-        case KeyCode::BACK:
+-            scancode = SDL_SCANCODE_AC_BACK;
+-            break;
+-        case KeyCode::BACKSPACE:
+-            scancode = SDL_SCANCODE_BACKSPACE;
+-            break;
+-        case KeyCode::TAB:
+-            scancode = SDL_SCANCODE_TAB;
+-            break;
+-        case KeyCode::ENTER:
+-            scancode = SDL_SCANCODE_RETURN;
+-            break;
+-        case KeyCode::LEFT_SHIFT:
+-            scancode = SDL_SCANCODE_LSHIFT;
+-            break;
+-        case KeyCode::RIGHT_SHIFT:
+-            scancode = SDL_SCANCODE_RSHIFT;
+-            break;
+-        case KeyCode::LEFT_CTRL:
+-            scancode = SDL_SCANCODE_LCTRL;
+-            break;
+-        case KeyCode::RIGHT_CTRL:
+-            scancode = SDL_SCANCODE_RCTRL;
+-            break;
+-        case KeyCode::PAUSE:
+-            scancode = SDL_SCANCODE_PAUSE;
+-            break;
+-        case KeyCode::CAPS_LOCK:
+-            scancode = SDL_SCANCODE_CAPSLOCK;
+-            break;
+-        case KeyCode::ESCAPE:
+-            scancode = SDL_SCANCODE_ESCAPE;
+-            break;
+-        case KeyCode::SPACE:
+-            scancode = SDL_SCANCODE_SPACE;
+-            break;
+-        case KeyCode::PAGE_UP:
+-            scancode = SDL_SCANCODE_PAGEUP;
+-            break;
+-        case KeyCode::PAGE_DOWN:
+-            scancode = SDL_SCANCODE_PAGEDOWN;
+-            break;
+-        case KeyCode::END:
+-            scancode = SDL_SCANCODE_END;
+-            break;
+-        case KeyCode::HOME:
+-            scancode = SDL_SCANCODE_HOME;
+-            break;
+-        case KeyCode::LEFT:
+-            scancode = SDL_SCANCODE_LEFT;
+-            break;
+-        case KeyCode::UP:
+-            scancode = SDL_SCANCODE_UP;
+-            break;
+-        case KeyCode::RIGHT:
+-            scancode = SDL_SCANCODE_RIGHT;
+-            break;
+-        case KeyCode::DOWN:
+-            scancode = SDL_SCANCODE_DOWN;
+-            break;
+-        case KeyCode::INSERT:
+-            scancode = SDL_SCANCODE_INSERT;
+-            break;
+-        case KeyCode::DELETE:
+-            scancode = SDL_SCANCODE_DELETE;
+-            break;
+-        case KeyCode::NUM_LOCK:
+-            scancode = SDL_SCANCODE_NUMLOCKCLEAR;
+-            break;
+-        case KeyCode::SCROLL_LOCK:
+-            scancode = SDL_SCANCODE_SCROLLLOCK;
+-            break;
+-        case KeyCode::SEMICOLON:
+-            scancode = SDL_SCANCODE_SEMICOLON;
+-            break;
+-        case KeyCode::EQUAL:
+-            scancode = SDL_SCANCODE_EQUALS;
+-            break;
+-        case KeyCode::COMMA:
+-            scancode = SDL_SCANCODE_COMMA;
+-            break;
+-        case KeyCode::MINUS:
+-            scancode = SDL_SCANCODE_MINUS;
+-            break;
+-        case KeyCode::NUMPAD_ADD:
+-            scancode = SDL_SCANCODE_KP_PLUS;
+-            break;
+-        case KeyCode::NUMPAD_SUBTRACT:
+-            scancode = SDL_SCANCODE_KP_MINUS;
+-            break;
+-        case KeyCode::NUMPAD_MULTIPLY:
+-            scancode = SDL_SCANCODE_KP_MULTIPLY;
+-            break;
+-        case KeyCode::NUMPAD_DIVIDE:
+-            scancode = SDL_SCANCODE_KP_DIVIDE;
+-            break;
+-        case KeyCode::PERIOD:
+-            scancode = SDL_SCANCODE_KP_PERIOD;
+-            break;
+-        case KeyCode::NUMPAD_DECIMAL:
+-            scancode = SDL_SCANCODE_KP_DECIMAL;
+-            break;
+-        case KeyCode::SLASH:
+-            scancode = SDL_SCANCODE_SLASH;
+-            break;
+-        case KeyCode::GRAVE:
+-            scancode = SDL_SCANCODE_GRAVE;
+-            break;
+-        case KeyCode::LEFT_BRACKET:
+-            scancode = SDL_SCANCODE_LEFTBRACKET;
+-            break;
+-        case KeyCode::BACKSLASH:
+-            scancode = SDL_SCANCODE_BACKSLASH;
+-            break;
+-        case KeyCode::RIGHT_BRACKET:
+-            scancode = SDL_SCANCODE_RIGHTBRACKET;
+-            break;
+-        case KeyCode::APOSTROPHE:
+-            scancode = SDL_SCANCODE_APOSTROPHE;
+-            break;
+-        case KeyCode::MENU:
+-            scancode = SDL_SCANCODE_MENU;
+-            break;
+-        case KeyCode::LEFT_SUPER:
+-            scancode = SDL_SCANCODE_LGUI;
+-            break;
+-        case KeyCode::RIGHT_SUPER:
+-            scancode = SDL_SCANCODE_RGUI;
+-            break;
+-        case KeyCode::LEFT_ALT:
+-            scancode = SDL_SCANCODE_LALT;
+-            break;
+-        case KeyCode::RIGHT_ALT:
+-            scancode = SDL_SCANCODE_RALT;
+-            break;
+-        case KeyCode::NUM_0:
+-            scancode = SDL_SCANCODE_0;
+-            break;
+-        case KeyCode::NUMPAD_0:
+-            scancode = SDL_SCANCODE_KP_0;
+-            break;
+-        default:
+-            return 0;
+-        }
+-    }
+-    SDL_Keymod modstate = SDL_KMOD_NONE;
+-    if(metaState & KEY_MOD_SHIFT) {
+-        modstate |= SDL_KMOD_SHIFT;
+-    }
+-    if(metaState & KEY_MOD_CTRL) {
+-        modstate |= SDL_KMOD_CTRL;
+-    }
+-    if(metaState & KEY_MOD_SUPER) {
+-        modstate |= SDL_KMOD_GUI;
+-    }
+-    if(metaState & KEY_MOD_ALT) {
+-        modstate |= SDL_KMOD_ALT;
+-    }
+-    if(metaState & KEY_MOD_CAPSLOCK) {
+-        modstate |= SDL_KMOD_CAPS;
+-    }
+-    if(metaState & KEY_MOD_NUMLOCK) {
+-        modstate |= SDL_KMOD_NUM;
+-    }
+-    SDL_Keycode keyCode = SDL_GetKeyFromScancode(scancode, modstate, false);
+-    if((modstate & SDL_KMOD_SHIFT || modstate & SDL_KMOD_CAPS) && (keyCode >= SDLK_A && keyCode <= SDLK_Z)) {
+-        keyCode += 'A' - 'a';
+-    }
+-    return keyCode;
++int SDL3GameWindow::getKeyFromKeyCode(KeyCode code, int) {
++    auto index = (unsigned int)code;
++    // UNKNOWN is shared by every key without a KeyCode: 0 lets the caller use the last typed character
++    return index > 0 && index < std::size(pressedChars) ? pressedChars[index] : 0;
+ }
+ 
+ int SDL3GameWindow::translateMeta(SDL_Keymod meta) {
+diff --git a/src/window_sdl3.h b/src/window_sdl3.h
+index 38a74d1..333e480 100644
+--- a/src/window_sdl3.h
++++ b/src/window_sdl3.h
+@@ -30,6 +30,7 @@ private:
+     bool pendingFullscreenModeSwitch = false;
+     FullscreenMode mode;
+     std::vector<FullscreenMode> modes;
++    SDL_Keycode pressedChars[512] = {}; // by KeyCode, for getKeyFromKeyCode
+ 
+     bool isMouseInWindow();
+     static KeyCode getKeyMinecraft(int keyCode);

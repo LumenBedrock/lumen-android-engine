@@ -8,10 +8,12 @@ It is built on the Linux launcher engine of [minecraft-linux/mcpelauncher](https
 player's own Google account, and only a copy bought on Google Play can be started.
 
 ## Layout
+- `linux/`: the Linux engine: Lumen's patches on pinned upstream mcpelauncher commits (`linux/BASE`, `linux/apply.sh`).
 - `lumen-android-win/`: our code. The Windows host program (`src/`: bionic linker host, libc shim with SysV wrappers,
   Winsock and HTTP layer, GL thunks to ANGLE, SDL3 window and audio), the guest core built with the Android NDK
   (`guest-core/`), and the launcher contract (`lumen-android-win/README.md`).
-- The other folders are git submodules: the upstream mcpelauncher components at the exact commits we build against.
+- The other folders are git submodules: the upstream mcpelauncher components at the exact commits we build against
+  (pinned in this repository's tree; `git submodule status` lists them).
 - `patches/`: our changes to those components, one patch per component. `MODIFICATIONS.md` says what each one does.
 - `lumen-android-win/third_party/`: where the third-party files go (`SOURCES.txt` lists them with hashes and licences;
   `fetch.sh` downloads and checks them).
